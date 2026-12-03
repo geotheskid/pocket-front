@@ -1,19 +1,19 @@
 package dev.pocketfront
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Environment
+import android.net.Uri
 import android.provider.Settings
+import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import java.io.File
 
-/** Starts games in emulators. */
+/** Starts games in emulators, following each player's launch recipe. */
 object Launcher {
-    private val retroArchPackages = listOf("com.retroarch.aarch64", "com.retroarch", "com.retroarch.ra32")
-
     fun isInstalled(ctx: Context, pkg: String): Boolean = try {
         ctx.packageManager.getPackageInfo(pkg, 0)
         true
@@ -21,94 +21,110 @@ object Launcher {
         false
     }
 
-    private fun retroArchPackage(ctx: Context): String? = retroArchPackages.firstOrNull { isInstalled(ctx, it) }
+    /** The package that will actually run this player, or null if none is installed. */
+    fun installedApp(ctx: Context, player: Player): String? =
+        if (player.isRetroArch) player.retroarchBuilds.firstOrNull { isInstalled(ctx, it) }
+        else player.pkg?.takeIf { isInstalled(ctx, it) }
 
-    fun isAvailable(ctx: Context, emu: Emulator): Boolean = when (emu.type) {
-        "retroarch" -> emu.pkg?.let { isInstalled(ctx, it) } ?: (retroArchPackage(ctx) != null)
-        else -> emu.pkg?.let { isInstalled(ctx, it) } ?: false
-    }
+    fun isAvailable(ctx: Context, player: Player): Boolean = installedApp(ctx, player) != null
 
-    /** The emulator picked in settings, or else the first one that's installed. */
-    fun pick(ctx: Context, sys: SystemDef, chosenName: String?): Emulator? {
-        val chosen = chosenName?.let { n -> sys.emulators.firstOrNull { it.name == n } }
-        return chosen
-            ?: sys.emulators.firstOrNull { isAvailable(ctx, it) }
-            ?: sys.emulators.firstOrNull()
+    /**
+     * Picks the player for a game: the game's own choice, then the platform's choice,
+     * then the first installed player that accepts the file.
+     */
+    fun pick(ctx: Context, platform: Platform, game: Game?, gameChoice: String?, platformChoice: String?): Player? {
+        val file = game?.let { File(it.path) }
+        fun ok(p: Player) = file == null || p.accepts(file)
+        listOfNotNull(gameChoice, platformChoice).forEach { name ->
+            platform.players.firstOrNull { it.name == name && ok(it) }?.let { return it }
+        }
+        return platform.players.firstOrNull { ok(it) && isAvailable(ctx, it) }
     }
 
     /** Returns an error message, or null if the game started. */
-    fun launch(ctx: Context, game: Game, emu: Emulator): String? {
+    fun launch(ctx: Context, game: Game, player: Player): String? {
         val file = File(game.path)
         if (!file.exists()) return "That file is missing. Try rescanning in Settings."
+        val app = installedApp(ctx, player) ?: return "${player.name} isn't installed"
         return try {
-            when (emu.type) {
-                "retroarch" -> {
-                    val intent = retroArch(ctx, file, emu) ?: return "RetroArch isn't installed"
-                    ctx.startActivity(intent)
-                }
-                "extra" -> ctx.startActivity(extra(file, emu))
-                else -> launchView(ctx, file, emu)
-            }
+            ctx.startActivity(buildIntent(ctx, file, player, app))
             null
         } catch (e: ActivityNotFoundException) {
-            "${emu.name} isn't installed or can't open this game"
+            "${player.name} couldn't open this game"
+        } catch (e: SecurityException) {
+            "${player.name} refused the launch: ${e.message}"
         } catch (e: Exception) {
-            "Couldn't start ${emu.name}: ${e.message}"
+            "Couldn't start ${player.name}: ${e.message}"
         }
     }
 
-    private fun retroArch(ctx: Context, file: File, emu: Emulator): Intent? {
-        val pkg = emu.pkg ?: retroArchPackage(ctx) ?: return null
-        val core = emu.core ?: return null
-        val sd = Environment.getExternalStorageDirectory().absolutePath
-        val external = "$sd/Android/data/$pkg/files"
-        return Intent(Intent.ACTION_MAIN).apply {
-            component = ComponentName(pkg, "com.retroarch.browser.retroactivity.RetroActivityFuture")
-            putExtra("ROM", file.absolutePath)
-            putExtra("LIBRETRO", "/data/data/$pkg/cores/${core}_libretro_android.so")
-            putExtra("CONFIGFILE", "$external/retroarch.cfg")
-            putExtra("IME", Settings.Secure.getString(ctx.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD))
-            putExtra("DATADIR", "/data/data/$pkg")
-            putExtra("APK", ctx.packageManager.getApplicationInfo(pkg, 0).sourceDir)
-            putExtra("SDCARD", sd)
-            putExtra("EXTERNAL", external)
-            putExtra("QUITFOCUS", "")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-        }
-    }
+    private fun buildIntent(ctx: Context, file: File, player: Player, app: String): Intent {
+        var uri: Uri? = null
+        fun fileUri(): Uri = uri ?: FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file).also { uri = it }
 
-    private fun extra(file: File, emu: Emulator): Intent {
-        val pkg = emu.pkg ?: throw ActivityNotFoundException()
-        return Intent(emu.action ?: Intent.ACTION_MAIN).apply {
-            val activity = emu.activity
-            if (activity != null) {
-                component = ComponentName(pkg, if (activity.startsWith(".")) pkg + activity else activity)
-            } else {
-                setPackage(pkg)
+        fun fill(template: String): String {
+            var s = template
+                .replace("{app}", app)
+                .replace("{file.path}", file.absolutePath)
+                .replace("{file.name}", file.nameWithoutExtension)
+            if (s.contains("{file.uri}")) s = s.replace("{file.uri}", fileUri().toString())
+            if (s.contains("{file.mime}")) s = s.replace("{file.mime}", mime(file))
+            if (s.contains("{ime}")) {
+                s = s.replace("{ime}", Settings.Secure.getString(ctx.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD) ?: "")
             }
-            putExtra(emu.extraKey ?: "bootPath", file.absolutePath)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            if (s.contains("{apk}")) {
+                s = s.replace("{apk}", runCatching { ctx.packageManager.getApplicationInfo(app, 0).sourceDir }.getOrDefault(""))
+            }
+            return s
         }
+
+        val intent = Intent()
+        val activity = player.activity
+        if (activity != null) {
+            intent.component = ComponentName(app, if (activity.startsWith(".")) app + activity else activity)
+        } else {
+            intent.setPackage(app)
+        }
+        player.action?.let { intent.action = it }
+        player.categories.forEach { intent.addCategory(it) }
+
+        val data = player.data?.let { Uri.parse(fill(it)) }
+        val type = player.type?.let { fill(it) }
+        when {
+            data != null && type != null -> intent.setDataAndType(data, type)
+            data != null -> intent.data = data
+            type != null -> intent.type = type
+        }
+
+        player.gameExtra?.let { ge ->
+            intent.putExtra(ge.key, if (ge.asUri) fileUri().toString() else file.absolutePath)
+        }
+
+        for (e in player.extras) {
+            when (e.kind) {
+                "bool" -> intent.putExtra(e.key, e.value as Boolean)
+                "int" -> intent.putExtra(e.key, fill(e.value.toString()).toIntOrNull() ?: 0)
+                "long" -> intent.putExtra(e.key, fill(e.value.toString()).toLongOrNull() ?: 0L)
+                "uri" -> intent.putExtra(e.key, Uri.parse(fill(e.value.toString())))
+                "list" -> intent.putExtra(e.key, (e.value as List<*>).map { fill(it.toString()) }.toTypedArray())
+                "ints" -> intent.putExtra(e.key, (e.value as List<*>).mapNotNull { it.toString().toIntOrNull() }.toIntArray())
+                else -> intent.putExtra(e.key, fill(e.value.toString()))
+            }
+        }
+
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if ("clear-task" in player.flags) intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        if ("clear-top" in player.flags) intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+
+        // If a content uri was handed out (even inside an extra), let the emulator read and write it.
+        uri?.let { u ->
+            intent.clipData = ClipData.newRawUri(file.name, u)
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            ctx.grantUriPermission(app, u, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+        return intent
     }
 
-    /** Opens the file the standard Android way, aimed at one emulator app. */
-    private fun launchView(ctx: Context, file: File, emu: Emulator) {
-        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
-        fun build(withType: Boolean) = Intent(Intent.ACTION_VIEW).apply {
-            if (withType) setDataAndType(uri, "application/octet-stream") else data = uri
-            val pkg = emu.pkg
-            val activity = emu.activity
-            if (pkg != null && activity != null) {
-                component = ComponentName(pkg, if (activity.startsWith(".")) pkg + activity else activity)
-            } else if (pkg != null) {
-                setPackage(pkg)
-            }
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        try {
-            ctx.startActivity(build(withType = true))
-        } catch (e: ActivityNotFoundException) {
-            ctx.startActivity(build(withType = false))
-        }
-    }
+    private fun mime(file: File): String =
+        MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "application/octet-stream"
 }

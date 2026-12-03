@@ -34,10 +34,10 @@ object Scanner {
         return result
     }
 
-    fun scan(root: File, systems: List<SystemDef>): Map<String, List<Game>> {
+    fun scan(root: File, platforms: List<Platform>): Map<String, List<Game>> {
         val dirs = root.listFiles()?.filter { it.isDirectory } ?: return emptyMap()
         val result = LinkedHashMap<String, List<Game>>()
-        for (sys in systems) {
+        for (sys in platforms) {
             val matching = dirs.filter { d -> sys.folders.any { it.equals(d.name, ignoreCase = true) } }
             if (matching.isEmpty()) continue
             val games = matching.flatMap { scanSystemDir(it, sys, root) }
@@ -48,7 +48,7 @@ object Scanner {
         return result
     }
 
-    private fun scanSystemDir(dir: File, sys: SystemDef, root: File): List<Game> {
+    private fun scanSystemDir(dir: File, sys: Platform, root: File): List<Game> {
         val files = mutableListOf<File>()
         collect(dir, 0, files)
         val matches = files.filter { it.extension.lowercase() in sys.extensions }
@@ -86,7 +86,7 @@ object Scanner {
                 path = f.absolutePath,
                 fileName = base,
                 title = cleanTitle(base),
-                systemId = sys.id,
+                platformId = sys.id,
                 localArt = art[base.lowercase()],
             )
         }

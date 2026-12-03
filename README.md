@@ -12,7 +12,7 @@ Each new build installs over the old one, and your settings and favorites carry 
 
 ## Your games
 
-Pocket Front looks for a folder named `ROMs`, `Roms` or `Games` on internal storage and on the SD card, or for `Emulation/roms`. Inside it, use one folder per system, with the same names ES-DE uses:
+During setup, Pocket Front looks for a folder named `ROMs`, `Roms` or `Games` on internal storage and on the SD card, or for `Emulation/roms`. Inside it, use one folder per system, with the same names ES-DE uses:
 
 ```
 ROMs/
@@ -38,7 +38,8 @@ Box art comes from these places, in this order:
 | D-pad / left stick | Move |
 | A | Play the game (or open a system from the list) |
 | B | Back |
-| X / Y | Add to or remove from Favorites |
+| X | Add to or remove from Favorites |
+| Y (or long-press a game) | Game menu: pick an emulator for just this game, hide it, see play time |
 | L1 / R1 | Previous / next system |
 | L2 / R2 | Jump a page up / down |
 | SELECT | Pick a random game |
@@ -46,28 +47,39 @@ Box art comes from these places, in this order:
 
 If A and B feel backwards, turn on **Swap A and B** in Settings.
 
+## Settings and customization
+
+Press **START** to open Settings:
+
+- **Appearance:** AMOLED black, dark gray or light theme; 8 accent colors; square, rounded or round tiles; box art fit or fill; animations on or off.
+- **Layout:** grid or carousel; small, medium or large grid; game names under covers; clock (12 or 24 hour), battery level and button hints, each of which can be turned off.
+- **Library:** ROM folder; sort by name, recently played or most played; Recent and Favorites lists; show hidden games; box art downloads; rescan.
+- **Controls:** swap A and B; vibration when moving.
+- **Emulators:** the default emulator for each system. Only installed ones are offered, and *Auto* picks the first installed one.
+- **Systems shown:** hide systems you don't want in the list.
+- **Permissions:** shows whether storage access is granted, plus shortcuts to the home-screen setting and the app's Android permissions.
+
+Pocket Front also tracks play time. It counts the time between starting a game and coming back, and shows it in the game menu and the header.
+
+## Permissions
+
+| Permission | Why |
+|---|---|
+| All files access (`MANAGE_EXTERNAL_STORAGE`) | Read your ROM folders on internal storage and SD cards, and pass game files to emulators. You grant this during setup. |
+| `READ/WRITE_EXTERNAL_STORAGE` | The same, on older Android versions. |
+| `QUERY_ALL_PACKAGES` | See which emulators are installed. |
+| `INTERNET`, `ACCESS_NETWORK_STATE` | Download box art. |
+| `VIBRATE` | Light vibration while moving through games. This can be turned off. |
+
 ## Emulators
 
-For each system, Settings lets you pick which emulator opens its games. By default Pocket Front uses the first one in the list that's installed:
+Pocket Front knows **113 systems and about 470 emulator setups**: RetroArch cores and standalone apps such as Dolphin, NetherSX2/AetherSX2, ARMSX2, DuckStation, PPSSPP, melonDS, DraStic, Azahar, Flycast, Redream, Yuzu-family Switch emulators and more. These launch settings were converted from Cocoon's open platform definitions, which are themselves based on Daijisho's collection, with [`tools/convert_platforms.py`](tools/convert_platforms.py).
 
-- **RetroArch:** most retro systems. Install the cores you need from RetroArch's Online Updater first.
-- **Dolphin:** GameCube and Wii.
-- **NetherSX2 / AetherSX2:** PS2.
-- **DuckStation:** PS1.
-- **PPSSPP:** PSP.
-- **DraStic / melonDS:** DS.
-- **Azahar / Lime3DS:** 3DS.
-- **Flycast / Redream:** Dreamcast.
+For RetroArch, install the cores you need from RetroArch's Online Updater first.
 
 ### Adding or changing systems
 
-Put a `systems.json` file in your ROM folder. Any system in it replaces the built-in one with the same `id`, and new ids are added. Copy the format from [`app/src/main/assets/systems.json`](app/src/main/assets/systems.json). Emulator types:
-
-- `retroarch` with a `core` (the core file name without `_libretro_android.so`)
-- `extra` with `package`, `activity` and `extra`: the ROM path is passed in that extra
-- `view` with `package`: opens the file the standard Android way
-
-Press **Rescan library** in Settings after changing it.
+Put a `platforms.json` file in your ROM folder, using the same format as [`app/src/main/assets/platforms.json`](app/src/main/assets/platforms.json). A system with the same `id` replaces the built-in one, and new ids are added. Then press **Rescan library** in Settings.
 
 ## Use it as the home screen
 

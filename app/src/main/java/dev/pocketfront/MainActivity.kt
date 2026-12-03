@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.HapticFeedbackConstants
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -56,7 +57,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val action = Input.map(event, vm.swapAB) ?: return super.dispatchKeyEvent(event)
+        val action = Input.map(event, vm.prefs.swapAB) ?: return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN) {
             if (event.repeatCount == 0) {
                 emit(action, SOURCE_KEY)
@@ -92,6 +93,9 @@ class MainActivity : ComponentActivity() {
             lastSource = source
         }
         if (!vm.onAction(action) && action == Action.Back) moveTaskToBack(true)
+        if (action.isDirection && vm.prefs.haptics) {
+            window.decorView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
     }
 
     companion object {
@@ -110,7 +114,8 @@ object Input {
         KeyEvent.KEYCODE_BUTTON_B -> if (swapAB) Action.Confirm else Action.Back
         KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> Action.Confirm
         KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> Action.Back
-        KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_BUTTON_Y -> Action.Favorite
+        KeyEvent.KEYCODE_BUTTON_X -> Action.Favorite
+        KeyEvent.KEYCODE_BUTTON_Y -> Action.Options
         KeyEvent.KEYCODE_BUTTON_L1 -> Action.PrevTab
         KeyEvent.KEYCODE_BUTTON_R1 -> Action.NextTab
         KeyEvent.KEYCODE_BUTTON_L2 -> Action.PageUp

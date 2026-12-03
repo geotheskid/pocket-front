@@ -2,15 +2,30 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Box art downloads. -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Needed to read ROM folders and hand real file paths to emulators like RetroArch. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- Read ROM folders on internal storage and SD cards, and hand file paths to emulators.
+         Granted by the user in Android settings ("All files access"). -->
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
-    <!-- Needed to see which emulators are installed. -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29"
+        tools:ignore="ScopedStorage" />
+
+    <!-- See which emulators are installed, so each system picks one that's actually there. -->
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
+
+    <!-- Light vibration when moving through games (can be turned off in Settings). -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
         android:name=".App"
