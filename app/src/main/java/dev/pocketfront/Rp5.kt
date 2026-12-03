@@ -7,7 +7,7 @@ import android.provider.Settings
 
 /**
  * Retroid / AYN firmware ships a privileged "PServerBinder" service that runs shell commands.
- * Tools like ClusterTune and PULSE use it to work without root. Pocket Front uses it for the
+ * Tools like ClusterTune and PULSE use it to work without root. #1skids frontend uses it for the
  * thumbstick lights and to switch on its own permissions in one step.
  *
  * Every command here is a fixed string built only from numbers and this app's package name,
@@ -38,7 +38,7 @@ object PServer {
         }
     }
 
-    /** Switches on every permission Pocket Front uses. Returns true if the service ran the commands. */
+    /** Switches on every permission #1skids frontend uses. Returns true if the service ran the commands. */
     fun grantAll(ctx: Context): Boolean {
         val pkg = ctx.packageName
         val listener = "$pkg/$pkg.NotificationService"
@@ -46,6 +46,7 @@ object PServer {
             "appops set $pkg MANAGE_EXTERNAL_STORAGE allow",
             "appops set $pkg WRITE_SETTINGS allow",
             "appops set $pkg GET_USAGE_STATS allow",
+            "appops set $pkg REQUEST_INSTALL_PACKAGES allow",
             "cmd notification allow_listener $listener",
             "cmd notification allow_dnd $pkg",
         ).joinToString("; ")

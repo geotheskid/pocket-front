@@ -20,7 +20,7 @@ class MusicPlayer(private val onChange: (String?) -> Unit) {
 
         fun folders(roots: List<String>): List<File> =
             roots.map { File(it, "music") } +
-                Scanner.storageRoots().flatMap { listOf(File(it, "Music/Pocket Front"), File(it, "Music/PocketFront")) }
+                Scanner.storageRoots().flatMap { listOf(File(it, "Music/1skids frontend"), File(it, "Music/Pocket Front")) }
 
         fun findTracks(roots: List<String>): List<File> = folders(roots).flatMap { d ->
             d.listFiles()?.filter { it.isFile && it.extension.lowercase() in audioExt } ?: emptyList()

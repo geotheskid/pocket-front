@@ -72,6 +72,10 @@ data class Game(
 ) {
     val isApp: Boolean get() = path.startsWith("app:")
     val appPackage: String get() = path.removePrefix("app:")
+    val isSteam: Boolean get() = path.startsWith("steam:")
+    val steamAppId: Int get() = path.removePrefix("steam:").toIntOrNull() ?: 0
+    /** A real file on disk (not an Android app or a Steam game). */
+    val isFile: Boolean get() = !isApp && !isSteam
 }
 
 /** A list of games you made yourself. */
@@ -84,6 +88,7 @@ data class Preset(val name: String, val prefs: Prefs)
 
 const val ANDROID_APPS = "android-apps"
 const val ANDROID_GAMES = "android-games"
+const val STEAM = "steam"
 
 enum class Action {
     Up, Down, Left, Right, Confirm, Back, Favorite, Options, PrevTab, NextTab, PageUp, PageDown, Menu, Quick, Search, Zoom;

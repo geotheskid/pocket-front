@@ -24,7 +24,10 @@ import java.io.File
 
 enum class Screen { Setup, Main, Settings }
 enum class Zone { Rail, Grid }
-enum class Overlay { None, Start, Quick, Game, Presets, Profile, Log, Systems }
+enum class Overlay { None, Start, Quick, Game, Presets, Profile, Log, Systems, Achievements, Social }
+
+/** Achievements earned out of the total, for one game. */
+data class RaSummary(val achieved: Int, val possible: Int)
 
 data class RailEntry(val id: String, val label: String, val games: List<Game>)
 
@@ -164,6 +167,29 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         internal set
     var ledInfo by mutableStateOf("")
         internal set
+    var raIds by mutableStateOf(store.raIds())
+        internal set
+    var raBoxArt by mutableStateOf(store.raBoxArt())
+        internal set
+    var raGameProgress by mutableStateOf<Map<Int, RaGames.Progress>>(emptyMap())
+        internal set
+    var steamMe by mutableStateOf<Steam.Player?>(null)
+        internal set
+    var steamFriends by mutableStateOf<List<Steam.Player>>(emptyList())
+        internal set
+    var steamGames by mutableStateOf<List<Game>>(emptyList())
+        internal set
+    var steamStatus by mutableStateOf("Not connected")
+        internal set
+    var steamCheevos by mutableStateOf<Map<Int, List<Steam.Cheevo>>>(emptyMap())
+        internal set
+    var update by mutableStateOf<Updater.Release?>(null)
+        internal set
+    var updateProgress by mutableStateOf<Float?>(null)
+        internal set
+    var updateStatus by mutableStateOf("")
+        internal set
+    internal val hashing = HashSet<String>()
     private val skippedSteps = HashSet<String>()
     /** Bumped to make the quick panel re-read device state. */
     var tick by mutableIntStateOf(0)
@@ -186,6 +212,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         val m = HashMap<String, Game>()
         allGames.forEach { m[it.path] = it }
         apps.forEach { m[it.path] = it }
+        steamGames.forEach { m[it.path] = it }
         m
     }
 
@@ -239,6 +266,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         if (pr.showAndroidGames && androidGames.isNotEmpty()) {
             list += RailEntry(ANDROID_GAMES, "Android games", sorted(androidGames.filter(::visible)))
         }
+        if (pr.showSteam && steamGames.isNotEmpty()) {
+            list += RailEntry(STEAM, "Steam", sorted(filtered(steamGames.filter(::visible))))
+        }
         if (pr.showApps && apps.isNotEmpty()) list += RailEntry(ANDROID_APPS, "Apps", apps.filter(::visible))
         list
     }
@@ -259,7 +289,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     fun search(q: String): List<Game> {
         val n = Scanner.normalize(q)
         if (n.isEmpty()) return emptyList()
-        return (allGames + apps).filter { Scanner.normalize(it.title).contains(n) || it.meta.developer.lowercase().contains(q.lowercase()) }
+        return (allGames + apps + steamGames).filter { Scanner.normalize(it.title).contains(n) || it.meta.developer.lowercase().contains(q.lowercase()) }
             .distinctBy { it.path }
             .sortedBy { it.title.lowercase() }
             .take(200)
@@ -274,11 +304,15 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     fun platformName(game: Game): String = when (game.platformId) {
         ANDROID_APPS -> "Android app"
         ANDROID_GAMES -> "Android game"
+        STEAM -> "Steam"
         else -> platformById[game.platformId]?.name ?: game.platformId
     }
 
-    fun raProgress(game: Game): RetroAchievements.RecentGame? =
-        if (game.isApp) null else raByTitle[Scanner.normalize(game.title)]
+    fun raProgress(game: Game): RaSummary? {
+        if (!game.isFile) return null
+        raIds[game.path]?.takeIf { it > 0 }?.let { id -> raGameProgress[id]?.let { return RaSummary(it.achieved, it.possible) } }
+        return raByTitle[Scanner.normalize(game.title)]?.let { RaSummary(it.achieved, it.possible) }
+    }
 
     // ---------------- startup ----------------
 
@@ -301,14 +335,14 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         listOf(
         PermStep(
             "storage", "Storage access",
-            "Lets Pocket Front find your games on internal storage and SD cards, and hand game files to emulators.",
+            "Lets #1skids frontend find your games on internal storage and SD cards, and hand game files to emulators.",
             required = true,
             granted = { Environment.isExternalStorageManager() },
             open = { requestStorage() },
         ),
         PermStep(
             "settings", "Modify system settings",
-            "Lets the quick settings panel change screen brightness, and lets Pocket Front color your RP5's thumbstick lights.",
+            "Lets the quick settings panel change screen brightness, and lets #1skids frontend color your RP5's thumbstick lights.",
             required = false,
             granted = { SystemControls.canWriteSettings(it) },
             open = { SystemControls.open(it, android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS, withPackage = true) },
@@ -322,10 +356,17 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         ),
         PermStep(
             "notifications", "Notification access",
-            "Shows your notifications in the quick settings panel (SELECT) and lets you clear them without leaving Pocket Front.",
+            "Shows your notifications in the quick settings panel (SELECT) and lets you clear them without leaving #1skids frontend.",
             required = false,
             granted = { SystemControls.hasNotificationAccess(it) },
             open = { SystemControls.open(it, android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) },
+        ),
+        PermStep(
+            "install", "Install updates",
+            "Lets #1skids frontend install its own updates when you press Update, so you never have to download the APK by hand.",
+            required = false,
+            granted = { Updater.canInstall(it) },
+            open = { SystemControls.open(it, android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, withPackage = true) },
         ),
         PermStep(
             "dnd", "Do Not Disturb access",
@@ -344,6 +385,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         Sounds.configure(ctx, prefs.soundPack, prefs.soundVolume, prefs.roots)
         viewModelScope.launch { NotificationService.items.collect { notifications = it } }
         if (prefs.raUser.isNotBlank() && prefs.raKey.isNotBlank()) loadRa(quiet = true)
+        if (prefs.steamKey.isNotBlank() && prefs.steamUser.isNotBlank()) loadSteam(quiet = true)
+        if (prefs.autoUpdateCheck) viewModelScope.launch {
+            delay(4000)
+            checkUpdate(quiet = true)
+        }
         if (needsSetup()) {
             screen = Screen.Setup
             setupStep = firstOpenStep()
@@ -376,7 +422,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     fun skipCurrent() {
         val step = permSteps.getOrNull(setupStep) ?: return
         if (step.required) {
-            toast("Pocket Front can't find your games without this one")
+            toast("#1skids frontend can't find your games without this one")
             return
         }
         skippedSteps += step.id
@@ -822,6 +868,17 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun doLaunch(game: Game) {
+        if (game.isSteam) {
+            val err = AndroidApps.launch(ctx, "com.valvesoftware.steamlink")
+            log("${game.title}: ${err ?: "opened Steam Link"}")
+            if (err != null) {
+                launching = null
+                toast("Install Steam Link to stream your Steam games")
+            } else {
+                started(game, "com.valvesoftware.steamlink")
+            }
+            return
+        }
         if (game.isApp) {
             val err = AndroidApps.launch(ctx, game.appPackage)
             log("${game.title}: ${err ?: "opened app ${game.appPackage}"}")
@@ -855,6 +912,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         store.setStats(stats)
         session = Session(game.path, pkg, System.currentTimeMillis(), SystemClock.elapsedRealtime())
         music.pause()
+        postNowPlaying(game)
     }
 
     internal fun log(line: String) {
@@ -886,6 +944,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     fun artModel(game: Game): Any? {
         game.localArt?.let { return File(it) }
         sgdbArt[game.path]?.takeIf { it.isNotEmpty() }?.let { return it }
+        if (game.isSteam) return "${Steam.CDN}/${game.steamAppId}/library_600x900.jpg"
+        raBoxArt[game.path]?.takeIf { it.isNotEmpty() }?.let { return it }
         if (game.isApp) {
             return appIcons.getOrPut(game.appPackage) {
                 runCatching { ctx.packageManager.getApplicationIcon(game.appPackage) }.getOrNull()
@@ -902,6 +962,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The big background / hero picture for a game. */
     fun heroModel(game: Game): Any? {
+        if (game.isSteam) return "${Steam.CDN}/${game.steamAppId}/library_hero.jpg"
         val m = game.meta
         val local = when (prefs.heroArt) {
             "fanart" -> m.fanart ?: m.screenshot
@@ -910,7 +971,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             else -> m.screenshot ?: m.fanart ?: m.titlescreen
         }
         local?.let { return File(it) }
-        if (!game.isApp && prefs.onlineArt && prefs.heroArt != "cover") {
+        if (game.isFile && prefs.onlineArt && prefs.heroArt != "cover") {
             libretro(game, if (prefs.heroArt == "title") "Named_Titles" else "Named_Snaps")?.let { return it }
         }
         return artModel(game)

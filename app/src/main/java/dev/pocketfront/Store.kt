@@ -91,6 +91,17 @@ data class Prefs(
     val raUser: String = "",
     val raKey: String = "",
     val sgdbKey: String = "",
+    val raIdentify: Boolean = true,        // fingerprint ROMs to find their exact RetroAchievements game
+    val steamKey: String = "",
+    val steamUser: String = "",            // what you typed: SteamID64, profile name or profile link
+    val steamId: String = "",              // the SteamID64 it resolved to
+    val showSteam: Boolean = true,         // a "Steam" list with your Steam library
+    val discordWebhook: String = "",
+    val discordShare: Boolean = false,     // post "now playing" to your Discord channel
+
+    // ---- Updates ----
+    val autoUpdateCheck: Boolean = true,
+    val updateToken: String = "",          // only needed while the GitHub repo is private
 
     // ---- System & Advanced ----
     val tracking: String = "simple",       // simple, accurate (needs usage access)
@@ -114,7 +125,10 @@ data class Prefs(
         showTopRated = showTopRated, showAndroidGames = showAndroidGames, showApps = showApps,
         showHidden = showHidden, onlineArt = onlineArt, artType = artType, useGamelists = useGamelists,
         scanOnStart = scanOnStart, swapAB = swapAB, haptics = haptics, letterJump = letterJump,
-        raUser = raUser, raKey = raKey, sgdbKey = sgdbKey, tracking = tracking, lowPower = lowPower,
+        raUser = raUser, raKey = raKey, sgdbKey = sgdbKey, raIdentify = raIdentify,
+        steamKey = steamKey, steamUser = steamUser, steamId = steamId, showSteam = showSteam,
+        discordWebhook = discordWebhook, discordShare = discordShare,
+        autoUpdateCheck = autoUpdateCheck, updateToken = updateToken, tracking = tracking, lowPower = lowPower,
         startOn = startOn, music = music, musicVolume = musicVolume, musicShuffle = musicShuffle,
         wallpaperFile = wallpaperFile, filter = filter, kiosk = kiosk, kioskPin = kioskPin,
         screensaver = screensaver, screensaverMinutes = screensaverMinutes, launchScreen = launchScreen,
@@ -163,6 +177,13 @@ class Store(private val context: Context) {
 
     fun sgdbArt(): Map<String, String> = stringMap("sgdbArt")
     fun setSgdbArt(map: Map<String, String>) = putStringMap("sgdbArt", map)
+
+    /** ROM path → RetroAchievements game id (0 = no achievements for that file). */
+    fun raIds(): Map<String, Int> = stringMap("raIds").mapValues { it.value.toIntOrNull() ?: 0 }
+    fun setRaIds(map: Map<String, Int>) = putStringMap("raIds", map.mapValues { it.value.toString() })
+
+    fun raBoxArt(): Map<String, String> = stringMap("raBox")
+    fun setRaBoxArt(map: Map<String, String>) = putStringMap("raBox", map)
 
     fun completed(): Set<String> = p.getStringSet("completed", emptySet())?.toSet() ?: emptySet()
     fun setCompleted(paths: Set<String>) = p.edit().putStringSet("completed", HashSet(paths)).apply()
@@ -248,7 +269,7 @@ class Store(private val context: Context) {
             }
             o.put(k, e)
         }
-        return JSONObject().put("app", "Pocket Front").put("version", 3).put("data", o).toString(1)
+        return JSONObject().put("app", "#1skids frontend").put("version", 3).put("data", o).toString(1)
     }
 
     fun importAll(text: String) {

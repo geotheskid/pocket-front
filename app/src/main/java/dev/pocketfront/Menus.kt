@@ -109,6 +109,8 @@ val LibraryViewModel.overlayTitle: String
         Overlay.Profile -> "RetroAchievements"
         Overlay.Log -> "Launch log"
         Overlay.Systems -> "Go to"
+        Overlay.Achievements -> "Achievements · " + (selectedGame?.title ?: "")
+        Overlay.Social -> "Friends"
         Overlay.None -> ""
     }
 
@@ -120,6 +122,8 @@ val LibraryViewModel.overlayRows: List<SettingRow>
         Overlay.Presets -> presetRows()
         Overlay.Profile -> profileRows()
         Overlay.Log -> launchLog.ifEmpty { listOf("Nothing launched yet") }.map { SettingRow(it) }
+        Overlay.Achievements -> achievementRows()
+        Overlay.Social -> socialRows()
         Overlay.Systems -> entries.mapIndexed { i, e ->
             SettingRow(e.label, "${e.games.size}") {
                 showEntry(i)
@@ -133,6 +137,7 @@ val LibraryViewModel.overlayRows: List<SettingRow>
 // ---------------- Start menu ----------------
 
 private fun LibraryViewModel.startRows(): List<SettingRow> = buildList {
+    if (update != null || updateProgress != null) add(SettingRow("Update #1skids frontend", updateLabel) { installUpdate() })
     add(SettingRow("Search", "L3") { closeOverlay(); openSearch() })
     add(SettingRow("Go to system or list") { openOverlay(Overlay.Systems) })
     add(SettingRow("Filter", FilterNames[prefs.filter] ?: prefs.filter) { d ->
@@ -162,6 +167,7 @@ private fun LibraryViewModel.startRows(): List<SettingRow> = buildList {
         entries.indexOfFirst { it.id == ANDROID_APPS }.takeIf { it >= 0 }?.let { showEntry(it); zone = Zone.Grid }
             ?: toast("Turn on the Apps list in Settings → Library & Data")
     })
+    add(SettingRow("Friends", steamMe?.let { "Steam · ${steamFriends.count { f -> f.state != 0 }} online" } ?: "Steam") { openSocial() })
     add(SettingRow("RetroAchievements", raProfile?.user ?: "Not connected") { openOverlay(Overlay.Profile) })
     add(SettingRow("Quick settings", "SELECT") { openOverlay(Overlay.Quick) })
     add(SettingRow("Settings") {
@@ -216,7 +222,7 @@ private fun LibraryViewModel.quickRows(): List<SettingRow> = buildList {
         add(SettingRow("Music", nowPlaying ?: "No tracks found") { music.next() })
     }
     add(SettingRow("Android settings", "Open") { SystemControls.open(ctx, Settings.ACTION_SETTINGS) })
-    add(SettingRow("Pocket Front settings", "Open") {
+    add(SettingRow("#1skids frontend settings", "Open") {
         closeOverlay()
         openSettings()
     })
@@ -243,9 +249,13 @@ private fun LibraryViewModel.gameRows(): List<SettingRow> {
     val m = game.meta
     val stat = stats[game.path]
     val custom = gamePlayers[game.path]
-    val player = if (game.isApp) null else playerFor(game)
+    val player = if (game.isFile) playerFor(game) else null
     return buildList {
-        add(SettingRow("Play", if (game.isApp) "Open app" else player?.name ?: "No emulator installed") {
+        add(SettingRow("Play", when {
+            game.isApp -> "Open app"
+            game.isSteam -> "Stream with Steam Link"
+            else -> player?.name ?: "No emulator installed"
+        }) {
             closeOverlay()
             launch(game)
         })
@@ -255,7 +265,7 @@ private fun LibraryViewModel.gameRows(): List<SettingRow> {
             add(SettingRow("In \"${c.name}\"", if (inIt) "Yes" else "No") { toggleInCollection(c.id, game) })
         }
         add(SettingRow("New collection with this game") { newCollection(game) })
-        if (!game.isApp) {
+        if (game.isFile) {
             add(SettingRow("Emulator for this game", custom ?: "Same as the system") { d -> cycleGamePlayer(game, d) })
         }
         add(SettingRow("Completed", if (game.path in completed) "Yes" else "No") {
@@ -296,7 +306,9 @@ private fun LibraryViewModel.gameRows(): List<SettingRow> {
         if (m.genre.isNotEmpty()) add(SettingRow("Genre", m.genre))
         if (m.players.isNotEmpty()) add(SettingRow("Players", m.players))
         if (m.rating > 0f) add(SettingRow("Rating", "★".repeat((m.rating * 5).toInt().coerceIn(0, 5)) + " ${(m.rating * 100).toInt()}%"))
-        raProgress(game)?.let { add(SettingRow("Achievements", "${it.achieved} of ${it.possible}")) }
+        if (game.isSteam || game.isFile) {
+            add(SettingRow("Achievements", raProgress(game)?.let { "${it.achieved} of ${it.possible}" } ?: "View") { openAchievements() })
+        }
         add(SettingRow("Play time", stat?.let { LibraryViewModel.formatDuration(it.seconds) } ?: "Not played yet"))
         if (stat != null && stat.lastPlayed > 0) {
             add(SettingRow("Last played", LibraryViewModel.formatAgo(stat.lastPlayed)))
@@ -614,7 +626,7 @@ private fun LibraryViewModel.lookRows(): List<SettingRow> = buildList {
     if (p.wallpaper == "custom") {
         val options = wallpapers
         add(SettingRow("Wallpaper image", p.wallpaperFile?.let { File(it).name } ?: if (options.isEmpty()) "Put images in ROMs/wallpapers" else "Choose") { d ->
-            if (options.isEmpty()) toast("Put images in a \"wallpapers\" folder inside your ROM folder, or in Pictures/Pocket Front")
+            if (options.isEmpty()) toast("Put images in a \"wallpapers\" folder inside your ROM folder, or in Pictures/1skids frontend")
             else updatePrefs { it.copy(wallpaperFile = cycle(options, it.wallpaperFile ?: options.first(), d)) }
         })
     }
@@ -638,7 +650,7 @@ private fun LibraryViewModel.lookRows(): List<SettingRow> = buildList {
     add(level("Music volume", p.musicVolume, 0, 10) { x, v -> x.copy(musicVolume = v) })
     add(toggle("Shuffle music", p.musicShuffle) { x, v -> x.copy(musicShuffle = v) })
     add(toggle("Music per system (ROMs/music/<system>)", p.perSystemMusic) { x, v -> x.copy(perSystemMusic = v) })
-    add(SettingRow("Music folders", "ROMs/music or Music/Pocket Front"))
+    add(SettingRow("Music folders", "ROMs/music or Music/1skids frontend"))
     if (p.music) add(SettingRow("Now playing", nowPlaying ?: "No tracks found") { music.next() })
 }
 
@@ -773,6 +785,38 @@ private fun LibraryViewModel.integrationRows(): List<SettingRow> = buildList {
     })
     add(SettingRow("Status", raStatus) { loadRa() })
     add(SettingRow("Your key is on retroachievements.org → Settings → Keys"))
+    add(toggle("Identify games by ROM fingerprint", p.raIdentify) { x, v -> x.copy(raIdentify = v) })
+    add(SettingRow("Identify every game now", "${raIds.count { it.value > 0 }} with achievements · ${raIds.size} checked") { identifyAll() })
+    add(SettingRow("Fingerprints cover cartridge systems and arcade; disc systems are matched by name"))
+
+    add(SettingRow("Steam", header = true))
+    add(SettingRow("Web API key", if (p.steamKey.isBlank()) "Not set" else "••••" + p.steamKey.takeLast(4)) {
+        openKeyboard("Steam Web API key (Paste works)", p.steamKey, secret = true, purpose = "steam") { v ->
+            updatePrefs { it.copy(steamKey = v.trim()) }
+            loadSteam()
+        }
+    })
+    add(SettingRow("Your Steam profile", p.steamUser.ifBlank { "Not set" }) {
+        openKeyboard("SteamID64, profile name or profile link", p.steamUser, secret = false, purpose = "steam") { v ->
+            updatePrefs { it.copy(steamUser = v.trim(), steamId = "") }
+            loadSteam()
+        }
+    })
+    add(SettingRow("Status", steamStatus) { loadSteam() })
+    add(toggle("Show my Steam library", p.showSteam) { x, v -> x.copy(showSteam = v) })
+    add(SettingRow("Get a key at steamcommunity.com/dev/apikey. Your profile and game details must be public for friends and achievements to show."))
+    add(SettingRow("Steam games open in the Steam Link app, which streams them from your PC"))
+
+    add(SettingRow("Discord", header = true))
+    add(SettingRow("Channel webhook", if (p.discordWebhook.isBlank()) "Not set" else "Set") {
+        openKeyboard("Discord webhook link (Paste works)", p.discordWebhook, secret = true, purpose = "discord") { v ->
+            val url = v.trim()
+            if (url.isNotEmpty() && !DiscordWebhook.valid(url)) toast("That isn't a Discord webhook link")
+            else updatePrefs { it.copy(discordWebhook = url, discordShare = url.isNotEmpty() || it.discordShare) }
+        }
+    })
+    add(toggle("Post \"now playing\" when a game starts", p.discordShare) { x, v -> x.copy(discordShare = v) })
+    add(SettingRow("Make one in Discord: channel settings → Integrations → Webhooks → New webhook → Copy webhook URL"))
 
     add(SettingRow("SteamGridDB", header = true))
     add(SettingRow("API key", if (p.sgdbKey.isBlank()) "Not set" else "••••" + p.sgdbKey.takeLast(4)) {
@@ -791,7 +835,7 @@ private fun LibraryViewModel.integrationRows(): List<SettingRow> = buildList {
 
     add(SettingRow("Not available yet", header = true))
     add(SettingRow("ScreenScraper", "Needs a developer account from ScreenScraper"))
-    add(SettingRow("Steam and Discord", "Need sign-in support that isn't built yet"))
+    add(SettingRow("Discord Rich Presence", "Needs Discord's Social SDK, downloaded from your Discord developer account"))
 }
 
 // ---------------- System & Advanced ----------------
@@ -876,8 +920,22 @@ private fun LibraryViewModel.systemRows(): List<SettingRow> = buildList {
         SystemControls.open(ctx, Settings.ACTION_APPLICATION_DETAILS_SETTINGS, withPackage = true)
     })
 
+    add(SettingRow("Updates", header = true))
+    add(SettingRow("Installed", "Build ${Updater.currentBuild(ctx)}"))
+    add(SettingRow(updateLabel, updateStatus.ifEmpty { "Press A" }) { if (update != null) installUpdate() else checkUpdate() })
+    add(toggle("Check for updates when the app starts", p.autoUpdateCheck) { x, v -> x.copy(autoUpdateCheck = v) })
+    add(SettingRow("GitHub token", if (p.updateToken.isBlank()) "Not set (needed while the repo is private)" else "Set") {
+        openKeyboard("GitHub token with read access to ${Updater.REPO} (Paste works)", p.updateToken, secret = true, purpose = "token") { v ->
+            updatePrefs { it.copy(updateToken = v.trim()) }
+            checkUpdate()
+        }
+    })
+    add(SettingRow("Install permission", if (Updater.canInstall(ctx)) "Allowed" else "Not allowed — press A") {
+        SystemControls.open(ctx, Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, withPackage = true)
+    })
+
     add(SettingRow("Backup and restore", header = true))
-    val backupDir = File(android.os.Environment.getExternalStorageDirectory(), "Pocket Front/backups")
+    val backupDir = File(android.os.Environment.getExternalStorageDirectory(), "1skids frontend/backups")
     add(SettingRow("Back up now", backupDir.path) {
         runCatching {
             backupDir.mkdirs()
@@ -900,9 +958,9 @@ private fun LibraryViewModel.systemRows(): List<SettingRow> = buildList {
     add(SettingRow("Reset layout and look", "Keeps your games and accounts") {
         confirm("resetlook", "reset the layout and look") { updatePrefs { it.withLookOf(Prefs()) } }
     })
-    add(SettingRow("Restart Pocket Front") { restart() })
+    add(SettingRow("Restart #1skids frontend") { restart() })
     add(SettingRow("Reset app data", "Clears settings, favorites and play time") {
-        confirm("reset", "erase all Pocket Front data") {
+        confirm("reset", "erase all #1skids frontend data") {
             store.resetAll()
             restart()
         }
@@ -932,13 +990,13 @@ val LedColors = listOf(
 // ---------------- About ----------------
 
 private fun LibraryViewModel.aboutRows(): List<SettingRow> = buildList {
-    add(SettingRow("Pocket Front", header = true))
+    add(SettingRow("#1skids frontend", header = true))
     add(SettingRow("Version", runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"))
     add(SettingRow("Systems", "${platforms.size} systems, ${platforms.sumOf { it.players.size }} emulator setups"))
     add(SettingRow("Library", "$gameCount games · ${apps.size} apps · ${collections.size} collections"))
     add(SettingRow("Credits", header = true))
     add(SettingRow("Emulator launch data", "Converted from Cocoon's platform definitions (based on Daijisho)"))
-    add(SettingRow("Box art", "libretro thumbnails · SteamGridDB"))
+    add(SettingRow("Box art", "libretro thumbnails · SteamGridDB · RetroAchievements · Steam"))
     add(SettingRow("Game info", "Your ES-DE / EmulationStation gamelists"))
     add(SettingRow("Achievements", "RetroAchievements.org"))
     add(SettingRow("Source", "github.com/geotheskid/pocket-front"))

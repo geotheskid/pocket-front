@@ -27,17 +27,17 @@ jobs:
         run: gradle assembleRelease --no-daemon --stacktrace
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk PocketFront.apk
+        run: cp app/build/outputs/apk/release/app-release.apk 1skids-frontend.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: PocketFront-apk
-          path: PocketFront.apk
+          name: 1skids-frontend-apk
+          path: 1skids-frontend.apk
 
       # A release makes the APK easy to download straight from the RP5's browser.
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Pocket Front 1.0.${{ github.run_number }}
+          name: "#1skids frontend 1.0.${{ github.run_number }}"
           make_latest: true
-          files: PocketFront.apk
+          files: 1skids-frontend.apk

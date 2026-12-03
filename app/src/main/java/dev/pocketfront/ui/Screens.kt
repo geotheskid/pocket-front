@@ -72,6 +72,7 @@ import dev.pocketfront.SettingsTabs
 import dev.pocketfront.closeOverlay
 import dev.pocketfront.closeSettings
 import dev.pocketfront.liveResults
+import dev.pocketfront.onSelectionChanged
 import dev.pocketfront.overlayRows
 import dev.pocketfront.overlayTitle
 import dev.pocketfront.pressKey
@@ -94,6 +95,11 @@ fun PocketFrontApp(vm: LibraryViewModel) {
     else darkColorScheme(background = pal.bg, surface = pal.panel, primary = pal.accent)
 
     AccentFromArt(vm)
+    val selected = vm.selectedGame
+    LaunchedEffect(selected?.path) {
+        delay(500)
+        vm.onSelectionChanged(selected)
+    }
 
     MaterialTheme(colorScheme = scheme) {
         CompositionLocalProvider(
@@ -179,7 +185,7 @@ fun SetupScreen(vm: LibraryViewModel) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Text("POCKET FRONT", color = pal.accent, fontSize = 13.sp, letterSpacing = 3.sp, fontWeight = FontWeight.Bold)
+            Text("#1SKIDS FRONTEND", color = pal.accent, fontSize = 13.sp, letterSpacing = 3.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(10.dp))
             // Progress dots: one per permission, then the ROM folder.
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -209,7 +215,7 @@ fun SetupScreen(vm: LibraryViewModel) {
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Android opens its settings page. Switch Pocket Front on there, then press Back to come straight back here.",
+                    "Android opens its settings page. Switch #1skids frontend on there, then press Back to come straight back here.",
                     color = pal.dim, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 500.dp),
                 )
                 Spacer(Modifier.height(20.dp))

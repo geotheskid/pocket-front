@@ -355,7 +355,7 @@ private fun Rail(vm: LibraryViewModel, modifier: Modifier) {
     LaunchedEffect(selected, entries.size) { if (entries.isNotEmpty()) state.animateScrollToItem(maxOf(0, selected - 3)) }
     Column(modifier.background(pal.surface()).padding(top = 14.dp, bottom = 8.dp)) {
         Text(
-            "POCKET FRONT", color = pal.accent, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold,
+            "#1SKIDS FRONTEND", color = pal.accent, fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(start = 18.dp, bottom = 10.dp),
         )
         LazyColumn(state = state, modifier = Modifier.weight(1f)) {
@@ -644,7 +644,7 @@ private fun HeroCard(vm: LibraryViewModel, game: Game, modifier: Modifier, compa
                 Text(
                     g.meta.desc.ifEmpty {
                         if (g.isApp) "Android app · ${g.appPackage}"
-                        else "No description yet. Pocket Front reads descriptions from ES-DE gamelists and Pegasus metadata files."
+                        else "No description yet. #1skids frontend reads descriptions from ES-DE gamelists and Pegasus metadata files."
                     },
                     color = pal.text.copy(alpha = 0.88f), fontSize = 13.sp, lineHeight = 18.sp,
                     overflow = TextOverflow.Ellipsis, maxLines = if (compact) 4 else 7,

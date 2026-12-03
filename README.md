@@ -1,18 +1,18 @@
-# Pocket Front
+# #1skids frontend
 
 A game launcher (frontend) built for the **Retroid Pocket 5**: a true-black AMOLED look, a box-art grid you drive with the D-pad, Favorites and Recent rows, and games that open straight into your emulators.
 
 ## Install
 
-1. Open the **Releases** page of this repo on your RP5 and download the newest `PocketFront.apk`.
+1. Open the **Releases** page of this repo on your RP5 and download the newest `1skids-frontend.apk`.
 2. Open the file and allow installs from your browser or file manager if Android asks.
-3. Start Pocket Front and give it **all files access** when it asks. It needs this to read your ROM folders and pass file paths to emulators like RetroArch.
+3. Start #1skids frontend and give it **all files access** when it asks. It needs this to read your ROM folders and pass file paths to emulators like RetroArch.
 
 Each new build installs over the old one, and your settings and favorites carry over.
 
 ## Your games
 
-During setup, Pocket Front looks for a folder named `ROMs`, `Roms` or `Games` on internal storage and on the SD card, or for `Emulation/roms`. Inside it, use one folder per system, with the same names ES-DE uses:
+During setup, #1skids frontend looks for a folder named `ROMs`, `Roms` or `Games` on internal storage and on the SD card, or for `Emulation/roms`. Inside it, use one folder per system, with the same names ES-DE uses:
 
 ```
 ROMs/
@@ -33,7 +33,7 @@ Box art comes from these places, in this order:
 
 ## First start
 
-On first launch, Pocket Front walks you through each permission in turn and opens your games once they're all set:
+On first launch, #1skids frontend walks you through each permission in turn and opens your games once they're all set:
 
 1. **Storage access** (required): find your games and pass them to emulators.
 2. **Modify system settings**: brightness in quick settings, and the RP5 thumbstick lights.
@@ -69,7 +69,13 @@ On Retroid and AYN devices, **Y** switches them all on at once through the firmw
 
 **Library & Data:** multiple ROM folders and 113 systems. ES-DE gamelists and downloaded media are read automatically (descriptions, developer, year, genre, players, rating, screenshots, fan art, marquees and videos), and so are Pegasus `metadata.pegasus.txt` files. Box art comes from libretro thumbnails and SteamGridDB. You also get collections, smart lists (all games, never played, top rated), Android games and apps, filters, 7 sort orders, hidden games and systems, ES-DE favorites import, play time, and instant start from a library cache.
 
-**Integrations:** RetroAchievements (profile, points, recent achievements and progress per game), SteamGridDB, and notification access.
+**Integrations:**
+- **RetroAchievements:** games are identified by ROM fingerprint (cartridge systems and arcade; disc systems by name). You get each game's full achievement list with earned and hardcore marks, progress on tiles, your profile and points, and RA box art when a game has none.
+- **Steam:** your profile, friends and what they're playing, your library as a "Steam" list with official art and play time, and per-game achievements. Games open in Steam Link.
+- **Discord:** posts "now playing" to a channel through a webhook.
+- **SteamGridDB** and **notification access**.
+
+**Built-in updater:** checks this repo's releases when the app starts and installs the new build from the Start menu. While the repo is private, add a GitHub token (read-only, this repo only) in Settings → System & Advanced → Updates.
 
 **System & Advanced:** quick settings panel, a "starting game" screen, a screensaver (dim, black or game-art slideshow), kiosk mode with a PIN, low-power mode, accurate play time, backup and restore, a launch log, layout reset, restart and reset.
 
@@ -77,7 +83,7 @@ On Retroid and AYN devices, **Y** switches them all on at once through the firmw
 
 ## Emulators
 
-Pocket Front knows **113 systems and about 470 emulator setups**: RetroArch cores and standalone apps such as Dolphin, NetherSX2/AetherSX2, ARMSX2, DuckStation, PPSSPP, melonDS, DraStic, Azahar, Flycast, Redream, Yuzu-family Switch emulators and more. These launch settings were converted from Cocoon's open platform definitions, which are themselves based on Daijisho's collection, with [`tools/convert_platforms.py`](tools/convert_platforms.py).
+#1skids frontend knows **113 systems and about 470 emulator setups**: RetroArch cores and standalone apps such as Dolphin, NetherSX2/AetherSX2, ARMSX2, DuckStation, PPSSPP, melonDS, DraStic, Azahar, Flycast, Redream, Yuzu-family Switch emulators and more. These launch settings were converted from Cocoon's open platform definitions, which are themselves based on Daijisho's collection, with [`tools/convert_platforms.py`](tools/convert_platforms.py).
 
 For RetroArch, install the cores you need from RetroArch's Online Updater first.
 
@@ -87,4 +93,4 @@ Put a `platforms.json` file in your ROM folder, using the same format as [`app/s
 
 ## Use it as the home screen
 
-Settings → **Use as home screen** opens Android's setting where you can pick Pocket Front, so the RP5 boots straight into your games.
+Settings → **Use as home screen** opens Android's setting where you can pick #1skids frontend, so the RP5 boots straight into your games.

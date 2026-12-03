@@ -51,7 +51,7 @@ object Scanner {
     fun wallpapers(roots: List<File>): List<String> {
         val dirs = roots.flatMap { listOf(File(it, "wallpapers"), File(it, "media/wallpapers")) } +
             storageRoots().flatMap {
-                listOf(File(it, "Pictures/Pocket Front"), File(it, "Pictures/PocketFront"), File(it, "Pictures/Wallpapers"))
+                listOf(File(it, "Pictures/1skids frontend"), File(it, "Pictures/Pocket Front"), File(it, "Pictures/Wallpapers"))
             }
         return dirs.flatMap { d ->
             d.listFiles()?.filter { it.isFile && it.extension.lowercase() in imageExt }?.map { it.absolutePath } ?: emptyList()
