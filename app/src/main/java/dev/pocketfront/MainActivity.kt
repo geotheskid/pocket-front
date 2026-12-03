@@ -42,6 +42,7 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         stick.reset()
+        vm.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -121,7 +122,9 @@ object Input {
         KeyEvent.KEYCODE_BUTTON_L2 -> Action.PageUp
         KeyEvent.KEYCODE_BUTTON_R2 -> Action.PageDown
         KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU -> Action.Menu
-        KeyEvent.KEYCODE_BUTTON_SELECT -> Action.Random
+        KeyEvent.KEYCODE_BUTTON_SELECT -> Action.Quick
+        KeyEvent.KEYCODE_BUTTON_THUMBL, KeyEvent.KEYCODE_SEARCH -> Action.Search
+        KeyEvent.KEYCODE_BUTTON_THUMBR -> Action.Zoom
         else -> null
     }
 }

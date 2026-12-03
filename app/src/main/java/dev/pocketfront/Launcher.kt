@@ -41,22 +41,38 @@ object Launcher {
         return platform.players.firstOrNull { ok(it) && isAvailable(ctx, it) }
     }
 
-    /** Returns an error message, or null if the game started. */
-    fun launch(ctx: Context, game: Game, player: Player): String? {
+    /** What happened when a game was started, for the launch log. */
+    data class Result(val error: String?, val app: String?, val details: String)
+
+    fun launch(ctx: Context, game: Game, player: Player): Result {
         val file = File(game.path)
-        if (!file.exists()) return "That file is missing. Try rescanning in Settings."
-        val app = installedApp(ctx, player) ?: return "${player.name} isn't installed"
+        if (!file.exists()) return Result("That file is missing. Try rescanning in Settings.", null, game.path)
+        val app = installedApp(ctx, player) ?: return Result("${player.name} isn't installed", null, player.name)
+        var details = ""
         return try {
-            ctx.startActivity(buildIntent(ctx, file, player, app))
-            null
+            val intent = buildIntent(ctx, file, player, app)
+            details = describe(intent)
+            ctx.startActivity(intent)
+            Result(null, app, details)
         } catch (e: ActivityNotFoundException) {
-            "${player.name} couldn't open this game"
+            Result("${player.name} couldn't open this game", app, details)
         } catch (e: SecurityException) {
-            "${player.name} refused the launch: ${e.message}"
+            Result("${player.name} refused the launch: ${e.message}", app, details)
         } catch (e: Exception) {
-            "Couldn't start ${player.name}: ${e.message}"
+            Result("Couldn't start ${player.name}: ${e.message}", app, details)
         }
     }
+
+    /** A readable summary of an intent, like an "am start" command. */
+    private fun describe(i: Intent): String = buildString {
+        i.component?.let { append("-n ${it.flattenToShortString()} ") }
+        i.`package`?.let { append("-p $it ") }
+        i.action?.let { append("-a $it ") }
+        i.categories?.forEach { append("-c $it ") }
+        i.data?.let { append("-d $it ") }
+        i.type?.let { append("-t $it ") }
+        i.extras?.let { b -> b.keySet().forEach { k -> append("-e $k ${b.get(k)} ") } }
+    }.trim()
 
     private fun buildIntent(ctx: Context, file: File, player: Player, app: String): Intent {
         var uri: Uri? = null

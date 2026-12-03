@@ -1,6 +1,7 @@
 package dev.pocketfront
 
 import android.content.Context
+import kotlinx.serialization.Serializable
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -40,16 +41,52 @@ data class Platform(
     val players: List<Player>,
 )
 
+/** Game details from an ES-DE / EmulationStation gamelist.xml and its media folders. */
+@Serializable
+data class GameMeta(
+    val desc: String = "",
+    val developer: String = "",
+    val publisher: String = "",
+    val year: String = "",
+    val genre: String = "",
+    val players: String = "",
+    val rating: Float = 0f,
+    val screenshot: String? = null,
+    val fanart: String? = null,
+    val marquee: String? = null,
+    val titlescreen: String? = null,
+    val video: String? = null,
+    val box3d: String? = null,
+    val mix: String? = null,
+)
+
+@Serializable
 data class Game(
     val path: String,
     val fileName: String,
     val title: String,
     val platformId: String,
-    val localArt: String?,
-)
+    val localArt: String? = null,
+    val meta: GameMeta = GameMeta(),
+    val added: Long = 0,
+) {
+    val isApp: Boolean get() = path.startsWith("app:")
+    val appPackage: String get() = path.removePrefix("app:")
+}
+
+/** A list of games you made yourself. */
+@Serializable
+data class GameCollection(val id: String, val name: String, val paths: List<String> = emptyList())
+
+/** A saved look-and-layout setup. */
+@Serializable
+data class Preset(val name: String, val prefs: Prefs)
+
+const val ANDROID_APPS = "android-apps"
+const val ANDROID_GAMES = "android-games"
 
 enum class Action {
-    Up, Down, Left, Right, Confirm, Back, Favorite, Options, PrevTab, NextTab, PageUp, PageDown, Menu, Random;
+    Up, Down, Left, Right, Confirm, Back, Favorite, Options, PrevTab, NextTab, PageUp, PageDown, Menu, Quick, Search, Zoom;
 
     val isDirection: Boolean get() = this == Up || this == Down || this == Left || this == Right
 }

@@ -31,45 +31,49 @@ Box art comes from these places, in this order:
 2. Art ES-DE already downloaded, in `ES-DE/downloaded_media/<system>/covers/`.
 3. The libretro thumbnail server, downloaded once and kept on the device. This works best when your ROM files use No-Intro / Redump names, for example `Super Mario World (USA).sfc`. You can turn it off in Settings.
 
+## First start
+
+On first launch, Pocket Front walks you through each permission in turn and opens your games once they're all set:
+
+1. **Storage access** (required): find your games and pass them to emulators.
+2. **Modify system settings**: brightness in quick settings, and the RP5 thumbstick lights.
+3. **Usage access**: play time counts only while the game is on screen.
+4. **Notification access**: notifications in the quick settings panel.
+5. **Do Not Disturb access**: the DND switch in quick settings.
+
+On Retroid and AYN devices, **Y** switches them all on at once through the firmware's built-in system service. Every step after storage can be skipped, and you can run the setup again from Settings → System & Advanced.
+
 ## Controls
 
 | Button | Action |
 |---|---|
 | D-pad / left stick | Move |
-| A | Play the game (or open a system from the list) |
+| A | Play |
 | B | Back |
-| X | Add to or remove from Favorites |
-| Y (or long-press a game) | Game menu: pick an emulator for just this game, hide it, see play time |
+| X | Favorite |
+| Y (or long-press) | Game menu: emulator for this game, collections, completed / not working, rename, hide, details |
 | L1 / R1 | Previous / next system |
-| L2 / R2 | Jump a page up / down |
-| SELECT | Pick a random game |
-| START | Settings |
+| L2 / R2 | Jump by letter (or a page) |
+| L3 | Search |
+| R3 | Change size (zoom) |
+| SELECT | Quick settings: Wi-Fi, Bluetooth, DND, brightness, volume, music, notifications |
+| START | Menu: search, go to system, sort, filter, layout, random game, collections, presets, apps, achievements, settings |
 
-If A and B feel backwards, turn on **Swap A and B** in Settings.
+## Features
 
-## Settings and customization
+**Layouts:** home row with an info card (like the photos), grid, carousel, cover flow, and a list with details. Navigation can be tabs, a side list or hidden, and there are built-in and saved presets.
 
-Press **START** to open Settings:
+**Look & Feel:** 4 themes, 10 accent colors or a color taken from the game's art, glass or solid panels, and 4 cursor styles with adjustable thickness and a breathing glow. Icons can be box art, rounded or circle, and the wallpaper can be the game's art (with blur and darkening), your own image, a gradient or plain. Info cards include video previews, and you can choose bouncy or subtle animations at 3 speeds, slide/fade/zoom transitions between systems, and 3 text sizes.
 
-- **Appearance:** AMOLED black, dark gray or light theme; 8 accent colors; square, rounded or round tiles; box art fit or fill; animations on or off.
-- **Layout:** grid or carousel; small, medium or large grid; game names under covers; clock (12 or 24 hour), battery level and button hints, each of which can be turned off.
-- **Library:** ROM folder; sort by name, recently played or most played; Recent and Favorites lists; show hidden games; box art downloads; rescan.
-- **Controls:** swap A and B; vibration when moving.
-- **Emulators:** the default emulator for each system. Only installed ones are offered, and *Auto* picks the first installed one.
-- **Systems shown:** hide systems you don't want in the list.
-- **Permissions:** shows whether storage access is granted, plus shortcuts to the home-screen setting and the app's Android permissions.
+**Sound:** generated soft or 8-bit sound effects, Android's own sounds, or your own files in `ROMs/sounds` (move, select, back, launch, open, switch, error). Background music comes from `ROMs/music`, with optional per-system music from `ROMs/music/<system>`, and pauses while you play.
 
-Pocket Front also tracks play time. It counts the time between starting a game and coming back, and shows it in the game menu and the header.
+**Library & Data:** multiple ROM folders and 113 systems. ES-DE gamelists and downloaded media are read automatically (descriptions, developer, year, genre, players, rating, screenshots, fan art, marquees and videos), and so are Pegasus `metadata.pegasus.txt` files. Box art comes from libretro thumbnails and SteamGridDB. You also get collections, smart lists (all games, never played, top rated), Android games and apps, filters, 7 sort orders, hidden games and systems, ES-DE favorites import, play time, and instant start from a library cache.
 
-## Permissions
+**Integrations:** RetroAchievements (profile, points, recent achievements and progress per game), SteamGridDB, and notification access.
 
-| Permission | Why |
-|---|---|
-| All files access (`MANAGE_EXTERNAL_STORAGE`) | Read your ROM folders on internal storage and SD cards, and pass game files to emulators. You grant this during setup. |
-| `READ/WRITE_EXTERNAL_STORAGE` | The same, on older Android versions. |
-| `QUERY_ALL_PACKAGES` | See which emulators are installed. |
-| `INTERNET`, `ACCESS_NETWORK_STATE` | Download box art. |
-| `VIBRATE` | Light vibration while moving through games. This can be turned off. |
+**System & Advanced:** quick settings panel, a "starting game" screen, a screensaver (dim, black or game-art slideshow), kiosk mode with a PIN, low-power mode, accurate play time, backup and restore, a launch log, layout reset, restart and reset.
+
+**Retroid Pocket 5:** the thumbstick lights can follow your accent color, the selected game's art, a color per system, or the battery level, or use a color you pick. They also flash when a game starts. A diagnostics button shows what the device reports. The lights use the RP5's own settings (`joystick_light_enabled`, `joystick_led_light_picker_color`) through the firmware's system service.
 
 ## Emulators
 

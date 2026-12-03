@@ -27,6 +27,19 @@
     <!-- Light vibration when moving through games (can be turned off in Settings). -->
     <uses-permission android:name="android.permission.VIBRATE" />
 
+    <!-- Quick settings panel: brightness slider and the RP5 thumbstick lights ("Modify system settings"). -->
+    <uses-permission
+        android:name="android.permission.WRITE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- Quick settings panel: Do Not Disturb switch. -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <!-- Accurate play time: count only the time the emulator is on screen ("Usage access"). -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- Keeps the screen on while the screensaver slideshow runs. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
     <application
         android:name=".App"
         android:icon="@mipmap/ic_launcher"
@@ -51,6 +64,17 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <!-- Shows your notifications in the quick settings panel ("Notification access"). -->
+        <service
+            android:name=".NotificationService"
+            android:exported="true"
+            android:label="Pocket Front"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
 
         <provider
             android:name="androidx.core.content.FileProvider"

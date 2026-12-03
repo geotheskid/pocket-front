@@ -1,11 +1,11 @@
 package dev.pocketfront
 
 import android.app.Application
-import android.content.Intent
+import android.content.Context
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Environment
 import android.os.SystemClock
-import android.provider.Settings
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -17,11 +17,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
 enum class Screen { Setup, Main, Settings }
 enum class Zone { Rail, Grid }
+enum class Overlay { None, Start, Quick, Game, Presets, Profile, Log, Systems }
 
 data class RailEntry(val id: String, val label: String, val games: List<Game>)
 
@@ -33,174 +36,420 @@ data class SettingRow(
     val change: ((Int) -> Unit)? = null,
 )
 
-class LibraryViewModel(app: Application) : AndroidViewModel(app) {
-    private val ctx: Application get() = getApplication()
-    private val store = Store(app)
+/** The on-screen keyboard. */
+data class KeyboardState(
+    val title: String,
+    val text: String,
+    val secret: Boolean,
+    val purpose: String,
+    val onDone: (String) -> Unit,
+)
 
-    // ---------- state ----------
+/** A running game, for play time. */
+private data class Session(val path: String, val pkg: String?, val wallStart: Long, val elapsedStart: Long)
+
+class LibraryViewModel(app: Application) : AndroidViewModel(app) {
+    internal val ctx: Application get() = getApplication()
+    internal val store = Store(app)
+
+    // ---------------- state ----------------
 
     var prefs by mutableStateOf(store.prefs)
-        private set
+        internal set
     var screen by mutableStateOf(Screen.Main)
-        private set
+        internal set
     var setupStep by mutableIntStateOf(0)
-        private set
+        internal set
     var setupIndex by mutableIntStateOf(0)
-        private set
+        internal set
     var zone by mutableStateOf(Zone.Grid)
-        private set
+        internal set
     var platforms by mutableStateOf<List<Platform>>(emptyList())
-        private set
+        internal set
     var library by mutableStateOf<Map<String, List<Game>>>(emptyMap())
-        private set
+        internal set
+    var apps by mutableStateOf<List<Game>>(emptyList())
+        internal set
+    var androidGames by mutableStateOf<List<Game>>(emptyList())
+        internal set
     var favorites by mutableStateOf(store.favorites())
-        private set
+        internal set
     var hiddenGames by mutableStateOf(store.hiddenGames())
-        private set
+        internal set
     var hiddenPlatforms by mutableStateOf(store.hiddenPlatforms())
-        private set
+        internal set
     var recents by mutableStateOf(store.recents())
-        private set
+        internal set
     var stats by mutableStateOf(store.stats())
-        private set
+        internal set
     var gamePlayers by mutableStateOf(store.gamePlayers())
-        private set
+        internal set
+    var platformChoices by mutableStateOf(store.playerChoices())
+        internal set
+    var collections by mutableStateOf(store.collections())
+        internal set
+    var presets by mutableStateOf(store.presets())
+        internal set
+    var sgdbArt by mutableStateOf(store.sgdbArt())
+        internal set
+    var gamelistFavorites by mutableStateOf<Set<String>>(emptySet())
+        internal set
     var scanning by mutableStateOf(false)
-        private set
+        internal set
     var currentEntryId by mutableStateOf<String?>(null)
-        private set
+        internal set
     var gridIndex by mutableIntStateOf(0)
-        private set
+        internal set
     var columns by mutableIntStateOf(5)
+    var rowsPerPage by mutableIntStateOf(2)
+    var settingsTab by mutableIntStateOf(0)
+        internal set
     var settingsIndex by mutableIntStateOf(1)
-        private set
-    var menuOpen by mutableStateOf(false)
-        private set
-    var menuIndex by mutableIntStateOf(0)
-        private set
+        internal set
+    var overlay by mutableStateOf(Overlay.None)
+        internal set
+    var overlayIndex by mutableIntStateOf(0)
+        internal set
+    var keyboard by mutableStateOf<KeyboardState?>(null)
+        internal set
+    var kbRow by mutableIntStateOf(1)
+        internal set
+    var kbCol by mutableIntStateOf(0)
+        internal set
+    var kbShift by mutableStateOf(false)
+        internal set
+    var searchQuery by mutableStateOf<String?>(null)
+        internal set
     var message by mutableStateOf<String?>(null)
-        private set
-    var romRoot by mutableStateOf(store.romRoot)
-        private set
+        internal set
     var rootCandidates by mutableStateOf<List<String>>(emptyList())
-        private set
-    private var platformChoices by mutableStateOf<Map<String, String>>(emptyMap())
+        internal set
+    var wallpapers by mutableStateOf<List<String>>(emptyList())
+        internal set
     var hasStorage by mutableStateOf(Environment.isExternalStorageManager())
-        private set
+        internal set
+    var dynamicAccent by mutableStateOf<Long?>(null)
+    var nowPlaying by mutableStateOf<String?>(null)
+        internal set
+    var notifications by mutableStateOf<List<NotifItem>>(emptyList())
+        internal set
+    var launchLog by mutableStateOf<List<String>>(emptyList())
+        internal set
+    var raProfile by mutableStateOf<RetroAchievements.Profile?>(null)
+        internal set
+    var raGames by mutableStateOf<List<RetroAchievements.RecentGame>>(emptyList())
+        internal set
+    var raAchievements by mutableStateOf<List<RetroAchievements.Achievement>>(emptyList())
+        internal set
+    var raStatus by mutableStateOf("Not connected")
+        internal set
+    var confirmKey by mutableStateOf<String?>(null)
+        internal set
+    var addFolderIndex by mutableIntStateOf(0)
+        internal set
+    var completed by mutableStateOf(store.completed())
+        internal set
+    var broken by mutableStateOf(store.broken())
+        internal set
+    var titleOverrides by mutableStateOf(store.titleOverrides())
+        internal set
+    /** The game shown on the "starting" screen. */
+    var launching by mutableStateOf<Game?>(null)
+        internal set
+    var screensaverOn by mutableStateOf(false)
+        internal set
+    var lastInput by mutableStateOf(SystemClock.elapsedRealtime())
+        internal set
+    var pserver by mutableStateOf(false)
+        internal set
+    var ledInfo by mutableStateOf("")
+        internal set
+    private val skippedSteps = HashSet<String>()
+    /** Bumped to make the quick panel re-read device state. */
+    var tick by mutableIntStateOf(0)
+        internal set
 
     private val gridMemory = HashMap<String, Int>()
     private var messageJob: Job? = null
-    private var session: Pair<String, Long>? = null
+    private var session: Session? = null
+    private val sgdbTried = HashSet<String>()
+    private val sgdbLock = Mutex()
+    internal val music = MusicPlayer { nowPlaying = it }
+
+    // ---------------- derived ----------------
 
     val platformById: Map<String, Platform> by derivedStateOf { platforms.associateBy { it.id } }
 
+    val allGames: List<Game> by derivedStateOf { library.values.flatten() }
+
+    val byPath: Map<String, Game> by derivedStateOf {
+        val m = HashMap<String, Game>()
+        allGames.forEach { m[it.path] = it }
+        apps.forEach { m[it.path] = it }
+        m
+    }
+
+    private val raByTitle: Map<String, RetroAchievements.RecentGame> by derivedStateOf {
+        raGames.associateBy { Scanner.normalize(it.title) }
+    }
+
     val entries: List<RailEntry> by derivedStateOf {
-        val showHidden = prefs.showHidden
-        val byPath = HashMap<String, Game>()
-        library.values.forEach { list -> list.forEach { byPath[it.path] = it } }
-        fun visible(g: Game) = showHidden || g.path !in hiddenGames
+        val pr = prefs
+        fun visible(g: Game) = pr.showHidden || g.path !in hiddenGames
+        fun filtered(games: List<Game>): List<Game> = when (pr.filter) {
+            "favorites" -> games.filter { it.path in favorites }
+            "unplayed" -> games.filter { (stats[it.path]?.plays ?: 0) == 0 }
+            "played" -> games.filter { (stats[it.path]?.plays ?: 0) > 0 }
+            "completed" -> games.filter { it.path in completed }
+            "notcompleted" -> games.filter { it.path !in completed }
+            else -> games
+        }
         val list = mutableListOf<RailEntry>()
-        if (prefs.showRecent) {
+        searchQuery?.let { q ->
+            list += RailEntry("search", "Search: $q", search(q).filter(::visible))
+        }
+        if (pr.showRecent) {
             val rec = recents.mapNotNull { byPath[it] }.filter(::visible)
             if (rec.isNotEmpty()) list += RailEntry("recent", "Recent", rec)
         }
-        if (prefs.showFavorites) {
-            val fav = favorites.mapNotNull { byPath[it] }.filter(::visible).sortedBy { it.title.lowercase() }
-            if (fav.isNotEmpty()) list += RailEntry("favorites", "Favorites", fav)
+        if (pr.showFavorites) {
+            val fav = favorites.mapNotNull { byPath[it] }.filter(::visible)
+            if (fav.isNotEmpty()) list += RailEntry("favorites", "Favorites", sorted(fav))
+        }
+        if (pr.showCollections) {
+            collections.forEach { c ->
+                list += RailEntry("col:${c.id}", c.name, sorted(filtered(c.paths.mapNotNull { byPath[it] }.filter(::visible))))
+            }
+        }
+        val games = allGames.filter(::visible)
+        if (pr.showAllGames && games.isNotEmpty()) list += RailEntry("all", "All games", sorted(filtered(games)))
+        if (pr.showUnplayed) {
+            val un = games.filter { (stats[it.path]?.plays ?: 0) == 0 }
+            if (un.isNotEmpty()) list += RailEntry("unplayed", "Never played", sorted(un))
+        }
+        if (pr.showTopRated) {
+            val top = games.filter { it.meta.rating >= 0.8f }.sortedByDescending { it.meta.rating }
+            if (top.isNotEmpty()) list += RailEntry("toprated", "Top rated", top)
         }
         platforms.forEach { p ->
-            if (!showHidden && p.id in hiddenPlatforms) return@forEach
-            val games = library[p.id]?.filter(::visible) ?: return@forEach
-            if (games.isNotEmpty()) list += RailEntry(p.id, p.name, sorted(games))
+            if (!pr.showHidden && p.id in hiddenPlatforms) return@forEach
+            val g = library[p.id]?.filter(::visible)?.let(::filtered) ?: return@forEach
+            if (g.isNotEmpty()) list += RailEntry(p.id, p.name, sorted(g))
         }
+        if (pr.showAndroidGames && androidGames.isNotEmpty()) {
+            list += RailEntry(ANDROID_GAMES, "Android games", sorted(androidGames.filter(::visible)))
+        }
+        if (pr.showApps && apps.isNotEmpty()) list += RailEntry(ANDROID_APPS, "Apps", apps.filter(::visible))
         list
     }
 
-    private fun sorted(games: List<Game>): List<Game> = when (prefs.sort) {
-        "recent" -> games.sortedWith(compareByDescending<Game> { stats[it.path]?.lastPlayed ?: 0 }.thenBy { it.title.lowercase() })
-        "playtime" -> games.sortedWith(compareByDescending<Game> { stats[it.path]?.seconds ?: 0 }.thenBy { it.title.lowercase() })
-        else -> games
+    private fun sorted(games: List<Game>): List<Game> {
+        val byTitle = compareBy<Game> { it.title.lowercase() }
+        return when (prefs.sort) {
+            "recent" -> games.sortedWith(compareByDescending<Game> { stats[it.path]?.lastPlayed ?: 0 }.then(byTitle))
+            "playtime" -> games.sortedWith(compareByDescending<Game> { stats[it.path]?.seconds ?: 0 }.then(byTitle))
+            "added" -> games.sortedWith(compareByDescending<Game> { it.added }.then(byTitle))
+            "year" -> games.sortedWith(compareBy<Game> { it.meta.year.ifEmpty { "9999" } }.then(byTitle))
+            "rating" -> games.sortedWith(compareByDescending<Game> { it.meta.rating }.then(byTitle))
+            "platform" -> games.sortedWith(compareBy<Game> { platformName(it) }.then(byTitle))
+            else -> games.sortedWith(byTitle)
+        }
+    }
+
+    fun search(q: String): List<Game> {
+        val n = Scanner.normalize(q)
+        if (n.isEmpty()) return emptyList()
+        return (allGames + apps).filter { Scanner.normalize(it.title).contains(n) || it.meta.developer.lowercase().contains(q.lowercase()) }
+            .distinctBy { it.path }
+            .sortedBy { it.title.lowercase() }
+            .take(200)
     }
 
     val railIndex: Int get() = entries.indexOfFirst { it.id == currentEntryId }.coerceAtLeast(0)
     val currentEntry: RailEntry? get() = entries.getOrNull(railIndex)
     val selectedGame: Game? get() = currentEntry?.games?.getOrNull(gridIndex)
-    val gameCount: Int get() = library.values.sumOf { it.size }
+    val gameCount: Int get() = allGames.size
+    val rootFiles: List<File> get() = prefs.roots.map(::File).filter { it.isDirectory }
+
+    fun platformName(game: Game): String = when (game.platformId) {
+        ANDROID_APPS -> "Android app"
+        ANDROID_GAMES -> "Android game"
+        else -> platformById[game.platformId]?.name ?: game.platformId
+    }
+
+    fun raProgress(game: Game): RetroAchievements.RecentGame? =
+        if (game.isApp) null else raByTitle[Scanner.normalize(game.title)]
+
+    // ---------------- startup ----------------
 
     init {
-        if (hasStorage && store.setupDone) startup() else screen = Screen.Setup
-        if (hasStorage && !store.setupDone) beginFolderStep()
+        val cached = store.loadLibraryCache()
+        if (cached.isNotEmpty()) library = applyTitles(cached)
+        pserver = PServer.available()
+        Sounds.configure(ctx, prefs.soundPack, prefs.soundVolume, prefs.roots)
+        viewModelScope.launch { NotificationService.items.collect { notifications = it } }
+        if (prefs.raUser.isNotBlank() && prefs.raKey.isNotBlank()) loadRa(quiet = true)
+        if (needsSetup()) {
+            screen = Screen.Setup
+            setupStep = firstOpenStep()
+            if (setupStep >= permSteps.size) beginFolderStep()
+        } else {
+            startup()
+        }
     }
 
-    // ---------- lifecycle ----------
+    private fun needsSetup(): Boolean =
+        !hasStorage || !store.permissionsDone || !store.setupDone || prefs.roots.isEmpty()
 
-    fun onResume() {
-        hasStorage = Environment.isExternalStorageManager()
-        endSession()
-        if (screen == Screen.Setup) {
-            if (hasStorage && setupStep == 0) beginFolderStep()
+    // ---------------- permission setup ----------------
+
+    /** One permission in the first-run setup. */
+    class PermStep(
+        val id: String,
+        val title: String,
+        val why: String,
+        val required: Boolean,
+        val granted: (Application) -> Boolean,
+        val open: (Application) -> Unit,
+    )
+
+    val permSteps: List<PermStep> by lazy {
+        listOf(
+        PermStep(
+            "storage", "Storage access",
+            "Lets Pocket Front find your games on internal storage and SD cards, and hand game files to emulators.",
+            required = true,
+            granted = { Environment.isExternalStorageManager() },
+            open = { requestStorage() },
+        ),
+        PermStep(
+            "settings", "Modify system settings",
+            "Lets the quick settings panel change screen brightness, and lets Pocket Front color your RP5's thumbstick lights.",
+            required = false,
+            granted = { SystemControls.canWriteSettings(it) },
+            open = { SystemControls.open(it, android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS, withPackage = true) },
+        ),
+        PermStep(
+            "usage", "Usage access",
+            "Counts play time only while the game is actually on screen, so pausing to check something doesn't count.",
+            required = false,
+            granted = { SystemControls.hasUsageAccess(it) },
+            open = { SystemControls.open(it, android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS, withPackage = true) },
+        ),
+        PermStep(
+            "notifications", "Notification access",
+            "Shows your notifications in the quick settings panel (SELECT) and lets you clear them without leaving Pocket Front.",
+            required = false,
+            granted = { SystemControls.hasNotificationAccess(it) },
+            open = { SystemControls.open(it, android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) },
+        ),
+        PermStep(
+            "dnd", "Do Not Disturb access",
+            "Lets the quick settings panel turn Do Not Disturb on and off, so nothing interrupts a game.",
+            required = false,
+            granted = { SystemControls.hasDndAccess(it) },
+            open = { SystemControls.open(it, android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS) },
+        ),
+    )
+    }
+
+    /** The first permission that's still missing (and wasn't skipped), or permSteps.size when all are done. */
+    internal fun firstOpenStep(): Int =
+        permSteps.indexOfFirst { !it.granted(ctx) && it.id !in skippedSteps }.let { if (it < 0) permSteps.size else it }
+
+    val grantedCount: Int get() = permSteps.count { it.granted(ctx) }
+
+    fun grantCurrent() {
+        permSteps.getOrNull(setupStep)?.open?.invoke(ctx)
+    }
+
+    /** Uses the RP5's system service to switch everything on at once. */
+    fun grantAllAutomatically() {
+        if (!PServer.grantAll(ctx)) {
+            toast("This device's system service isn't available. Use the buttons instead.")
             return
         }
-        val newRecents = store.recents()
-        if (newRecents != recents) {
-            recents = newRecents
-            if (currentEntryId == "recent") gridIndex = 0
-        }
-        fixSelection()
+        toast("Permissions switched on")
+        advanceSetup()
     }
 
-    /** Adds the time spent in the emulator to the game's play time. */
-    private fun endSession() {
-        val (path, started) = session ?: return
-        session = null
-        val seconds = (SystemClock.elapsedRealtime() - started) / 1000
-        if (seconds < 10) return
-        val old = stats[path] ?: PlayStats()
-        stats = stats + (path to old.copy(seconds = old.seconds + minOf(seconds, 12 * 3600L)))
-        store.setStats(stats)
+    fun skipCurrent() {
+        val step = permSteps.getOrNull(setupStep) ?: return
+        if (step.required) {
+            toast("Pocket Front can't find your games without this one")
+            return
+        }
+        skippedSteps += step.id
+        advanceSetup()
+    }
+
+    internal fun advanceSetup() {
+        hasStorage = Environment.isExternalStorageManager()
+        tick++
+        setupStep = firstOpenStep()
+        if (setupStep < permSteps.size) return
+        store.permissionsDone = true
+        if (!store.setupDone || prefs.roots.isEmpty()) {
+            beginFolderStep()
+        } else {
+            screen = Screen.Main
+            startup()
+        }
     }
 
     private fun startup() {
-        val root = romRoot
-        if (root == null || !File(root).isDirectory) {
-            Scanner.candidates().firstOrNull()?.let {
-                setRoot(it.absolutePath)
-                return
-            }
+        if (rootFiles.isEmpty()) {
+            Scanner.candidates().firstOrNull()?.let { updatePrefs { p -> p.copy(roots = listOf(it.absolutePath)) } }
         }
-        rescan()
+        viewModelScope.launch {
+            platforms = withContext(Dispatchers.IO) { PlatformsConfig.load(ctx, rootFiles.firstOrNull()) }
+            restoreSelection()
+            if (prefs.scanOnStart || library.isEmpty()) rescan() else loadApps()
+        }
+        applyMusic()
     }
 
-    fun rescan() {
-        val root = romRoot?.let(::File)
-        scanning = true
+    private fun restoreSelection() {
+        if (currentEntryId != null && entries.any { it.id == currentEntryId }) return
+        currentEntryId = when (prefs.startOn) {
+            "recent" -> entries.firstOrNull { it.id == "recent" }?.id
+            "first" -> null
+            else -> store.lastEntry?.takeIf { id -> entries.any { it.id == id } }
+        } ?: entries.firstOrNull()?.id
+        gridIndex = gridMemory[currentEntryId] ?: 0
+        fixSelection()
+    }
+
+    private fun loadApps() {
         viewModelScope.launch {
-            val (plats, lib) = withContext(Dispatchers.IO) {
-                val p = PlatformsConfig.load(ctx, root)
-                p to (if (root != null && root.isDirectory) Scanner.scan(root, p) else emptyMap())
-            }
-            platforms = plats
-            library = lib
-            platformChoices = plats.mapNotNull { p -> store.playerFor(p.id)?.let { p.id to it } }.toMap()
-            scanning = false
-            if (currentEntryId == null || entries.none { it.id == currentEntryId }) {
-                currentEntryId = store.lastEntry?.takeIf { id -> entries.any { it.id == id } }
-                    ?: entries.firstOrNull()?.id
-                gridIndex = gridMemory[currentEntryId] ?: 0
-            }
+            val r = withContext(Dispatchers.IO) { AndroidApps.load(ctx) }
+            apps = r.apps
+            androidGames = r.games
             fixSelection()
         }
     }
 
-    private fun setRoot(path: String) {
-        romRoot = path
-        store.romRoot = path
-        currentEntryId = null
-        gridMemory.clear()
-        rescan()
+    fun rescan() {
+        val roots = rootFiles
+        scanning = true
+        viewModelScope.launch {
+            val plats = withContext(Dispatchers.IO) { PlatformsConfig.load(ctx, roots.firstOrNull()) }
+            val result = withContext(Dispatchers.IO) { Scanner.scan(roots, plats, prefs.useGamelists) }
+            val appsResult = withContext(Dispatchers.IO) { AndroidApps.load(ctx) }
+            platforms = plats
+            library = applyTitles(result.library)
+            gamelistFavorites = result.gamelistFavorites
+            apps = appsResult.apps
+            androidGames = appsResult.games
+            wallpapers = withContext(Dispatchers.IO) { Scanner.wallpapers(roots) }
+            scanning = false
+            withContext(Dispatchers.IO) { store.saveLibraryCache(result.library) }
+            restoreSelection()
+            fixSelection()
+        }
     }
 
-    private fun fixSelection() {
+    internal fun fixSelection() {
         val list = entries
         if (list.isEmpty()) {
             zone = Zone.Grid
@@ -215,27 +464,131 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         gridIndex = gridIndex.coerceIn(0, maxOf(0, n - 1))
     }
 
-    private fun updatePrefs(change: (Prefs) -> Prefs) {
+    internal fun updatePrefs(change: (Prefs) -> Prefs) {
+        val before = prefs
         prefs = change(prefs)
         store.prefs = prefs
+        if (before.roots != prefs.roots || before.useGamelists != prefs.useGamelists) rescan()
+        if (before.music != prefs.music || before.musicVolume != prefs.musicVolume ||
+            before.musicShuffle != prefs.musicShuffle || before.roots != prefs.roots ||
+            before.perSystemMusic != prefs.perSystemMusic
+        ) applyMusic()
+        if (before.soundPack != prefs.soundPack || before.soundVolume != prefs.soundVolume) {
+            Sounds.configure(ctx, prefs.soundPack, prefs.soundVolume, prefs.roots)
+        }
+        if (before.ledMode != prefs.ledMode || before.ledColor != prefs.ledColor || before.accent != prefs.accent) applyLeds()
         fixSelection()
     }
 
-    // ---------- setup ----------
-
-    private fun beginFolderStep() {
-        rootCandidates = Scanner.candidates().map { it.absolutePath }
-        setupStep = 1
-        setupIndex = rootCandidates.indexOf(romRoot).coerceAtLeast(0)
+    internal fun applyMusic() {
+        val folder = if (prefs.perSystemMusic) {
+            currentEntryId?.let { id -> prefs.roots.map { File(it, "music/$id") }.firstOrNull { it.isDirectory } }
+        } else null
+        music.configure(prefs.music, prefs.roots, prefs.musicVolume, prefs.musicShuffle, folder)
     }
 
-    /** Options on the folder step: each detected folder, then "Rescan". */
+    internal fun applyTitles(lib: Map<String, List<Game>>): Map<String, List<Game>> {
+        if (titleOverrides.isEmpty()) return lib
+        return lib.mapValues { (_, games) -> games.map { g -> titleOverrides[g.path]?.let { g.copy(title = it) } ?: g } }
+    }
+
+    // ---------------- RP5 thumbstick lights ----------------
+
+    private var ledJob: Job? = null
+
+    /** Sets the stick lights to match the current mode. Debounced, so scrolling doesn't spam the hardware. */
+    fun applyLeds() {
+        val mode = prefs.ledMode
+        if (mode == "system") return
+        ledJob?.cancel()
+        ledJob = viewModelScope.launch {
+            delay(250)
+            withContext(Dispatchers.IO) {
+                when (mode) {
+                    "off" -> StickLights.setOn(ctx, false)
+                    "custom" -> StickLights.setColor(ctx, prefs.ledColor)
+                    "accent" -> StickLights.setColor(ctx, accentArgb())
+                    "game" -> StickLights.setColor(ctx, dynamicAccent?.toInt() ?: accentArgb())
+                    "platform" -> StickLights.setColor(ctx, selectedGame?.platformId?.let { StickLights.platformColor(it) } ?: accentArgb())
+                    "battery" -> StickLights.setColor(ctx, StickLights.batteryColor(SystemControls.battery(ctx).first))
+                }
+            }
+        }
+    }
+
+    private fun accentArgb(): Int = Accents[prefs.accent.coerceIn(0, Accents.lastIndex)].second.toInt()
+
+    /** A quick white flash on the sticks when a game starts. */
+    private fun flashLeds() {
+        if (prefs.ledMode == "system" || prefs.ledMode == "off") return
+        viewModelScope.launch(Dispatchers.IO) {
+            StickLights.setColor(ctx, 0xFFFFFFFF.toInt())
+            delay(350)
+            applyLeds()
+        }
+    }
+
+    // ---------------- lifecycle ----------------
+
+    fun onResume() {
+        hasStorage = Environment.isExternalStorageManager()
+        tick++
+        endSession()
+        if (prefs.music) music.resume()
+        lastInput = SystemClock.elapsedRealtime()
+        if (screen == Screen.Setup) {
+            if (setupStep < permSteps.size) advanceSetup()
+            return
+        }
+        applyLeds()
+        val newRecents = store.recents()
+        if (newRecents != recents) {
+            recents = newRecents
+            if (currentEntryId == "recent") gridIndex = 0
+        }
+        fixSelection()
+    }
+
+    fun onPause() {
+        music.pause()
+    }
+
+    /** Adds the time spent in the game to its play time. */
+    private fun endSession() {
+        val s = session ?: return
+        session = null
+        val now = System.currentTimeMillis()
+        val seconds = if (prefs.tracking == "accurate" && s.pkg != null && SystemControls.hasUsageAccess(ctx)) {
+            runCatching { SystemControls.foregroundSeconds(ctx, s.pkg, s.wallStart, now) }
+                .getOrDefault((SystemClock.elapsedRealtime() - s.elapsedStart) / 1000)
+        } else {
+            (SystemClock.elapsedRealtime() - s.elapsedStart) / 1000
+        }
+        if (seconds < 10) return
+        val old = stats[s.path] ?: PlayStats()
+        stats = stats + (s.path to old.copy(seconds = old.seconds + minOf(seconds, 12 * 3600L)))
+        store.setStats(stats)
+    }
+
+    // ---------------- setup ----------------
+
+    internal fun beginFolderStep() {
+        rootCandidates = Scanner.candidates().map { it.absolutePath }
+        setupStep = permSteps.size
+        setupIndex = 0
+    }
+
     val setupOptions: List<String> get() = rootCandidates + "Look again"
 
-    private fun setupAction(a: Action): Boolean {
-        if (setupStep == 0) {
-            if (a == Action.Confirm) requestStorage()
-            return a != Action.Back
+    internal fun setupAction(a: Action): Boolean {
+        if (setupStep < permSteps.size) {
+            when (a) {
+                Action.Confirm -> grantCurrent()
+                Action.Options -> if (pserver) grantAllAutomatically()
+                Action.Back -> skipCurrent()
+                else -> {}
+            }
+            return true
         }
         val options = setupOptions
         when (a) {
@@ -257,30 +610,30 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
         store.setupDone = true
         screen = Screen.Main
-        setRoot(path)
+        prefs = prefs.copy(roots = listOf(path))
+        store.prefs = prefs
+        startup()
     }
 
     fun requestStorage() {
-        val intent = Intent(
-            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-            Uri.parse("package:${ctx.packageName}"),
-        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { ctx.startActivity(intent) }.onFailure {
-            openSystemSetting(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+        if (!SystemControls.open(ctx, android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, withPackage = true)) {
+            SystemControls.open(ctx, android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
         }
     }
 
-    private fun openSystemSetting(action: String, withPackage: Boolean = false) {
-        val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (withPackage) intent.data = Uri.parse("package:${ctx.packageName}")
-        runCatching { ctx.startActivity(intent) }.onFailure { toast("This device doesn't have that setting") }
-    }
-
-    // ---------- input ----------
+    // ---------------- input ----------------
 
     /** Returns false when Back wasn't used, so the activity can step aside. */
     fun onAction(a: Action): Boolean {
-        if (menuOpen) return menuAction(a)
+        lastInput = SystemClock.elapsedRealtime()
+        if (screensaverOn) {
+            screensaverOn = false
+            return true
+        }
+        if (launching != null) return true
+        sound(a)
+        keyboard?.let { return keyboardAction(a) }
+        if (overlay != Overlay.None) return overlayAction(a)
         return when (screen) {
             Screen.Setup -> setupAction(a)
             Screen.Settings -> settingsAction(a)
@@ -288,21 +641,38 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private val carousel: Boolean get() = prefs.layout == "carousel"
+    private fun sound(a: Action) {
+        Sounds.play(
+            when (a) {
+                Action.Up, Action.Down, Action.Left, Action.Right, Action.PageUp, Action.PageDown -> Sfx.Move
+                Action.Back -> Sfx.Back
+                Action.PrevTab, Action.NextTab -> Sfx.Switch
+                Action.Menu, Action.Quick, Action.Options, Action.Search -> Sfx.Open
+                else -> Sfx.Select
+            }
+        )
+    }
+
+    fun checkScreensaver() {
+        if (prefs.screensaver == "off" || screen != Screen.Main || screensaverOn) return
+        if (SystemClock.elapsedRealtime() - lastInput > prefs.screensaverMinutes * 60_000L) screensaverOn = true
+    }
+
+    private val singleRow: Boolean get() = prefs.layout in setOf("row", "carousel", "coverflow")
+    private val railNav: Boolean get() = prefs.nav == "rail"
 
     private fun mainAction(a: Action): Boolean {
         when (a) {
             Action.PrevTab -> switchEntry(-1, wrap = true)
             Action.NextTab -> switchEntry(1, wrap = true)
-            Action.Menu -> openSettings()
-            Action.Random -> {
-                val games = currentEntry?.games
-                if (!games.isNullOrEmpty()) {
-                    gridIndex = games.indices.random()
-                    zone = Zone.Grid
-                }
+            Action.Menu -> openOverlay(Overlay.Start)
+            Action.Quick -> openOverlay(Overlay.Quick)
+            Action.Search -> openSearch()
+            Action.Zoom -> {
+                updatePrefs { it.copy(gridSize = (it.gridSize + 1) % 3) }
+                toast("Size: ${listOf("Small", "Medium", "Large")[prefs.gridSize]}")
             }
-            else -> return if (zone == Zone.Rail) railAction(a) else gridAction(a)
+            else -> return if (zone == Zone.Rail && railNav) railAction(a) else gridAction(a)
         }
         return true
     }
@@ -321,51 +691,96 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private fun gridAction(a: Action): Boolean {
         val games = currentEntry?.games
         if (games.isNullOrEmpty()) {
-            if (a == Action.Left || a == Action.Back) zone = Zone.Rail
+            when (a) {
+                Action.Left, Action.Back -> if (railNav) zone = Zone.Rail else return a != Action.Back
+                Action.Up -> switchEntry(-1, wrap = false)
+                Action.Down -> switchEntry(1, wrap = false)
+                else -> {}
+            }
             return true
         }
         val n = games.size
-        val c = if (carousel) n else columns.coerceAtLeast(1)
+        val list = prefs.layout == "list"
+        val c = when {
+            singleRow -> n
+            list -> 1
+            else -> columns.coerceAtLeast(1)
+        }
         when (a) {
-            Action.Left -> if (gridIndex % c == 0) zone = Zone.Rail else gridIndex--
-            Action.Right -> if (gridIndex % c < c - 1 && gridIndex + 1 < n) gridIndex++
-            Action.Up -> if (carousel) switchEntry(-1, wrap = false) else if (gridIndex - c >= 0) gridIndex -= c
+            Action.Left -> when {
+                list -> if (railNav) zone = Zone.Rail else switchEntry(-1, wrap = false)
+                gridIndex % c == 0 -> if (railNav) zone = Zone.Rail
+                else -> gridIndex--
+            }
+            Action.Right -> when {
+                list -> switchEntry(1, wrap = false)
+                gridIndex % c < c - 1 && gridIndex + 1 < n -> gridIndex++
+            }
+            Action.Up -> when {
+                singleRow -> switchEntry(-1, wrap = false)
+                gridIndex - c >= 0 -> gridIndex -= c
+            }
             Action.Down -> when {
-                carousel -> switchEntry(1, wrap = false)
+                singleRow -> switchEntry(1, wrap = false)
                 gridIndex + c < n -> gridIndex += c
                 gridIndex / c < (n - 1) / c -> gridIndex = n - 1
             }
-            Action.PageUp -> gridIndex = maxOf(0, gridIndex - (if (carousel) 5 else c * 3))
-            Action.PageDown -> gridIndex = minOf(n - 1, gridIndex + (if (carousel) 5 else c * 3))
+            Action.PageUp -> gridIndex = pageTarget(games, -1, c)
+            Action.PageDown -> gridIndex = pageTarget(games, 1, c)
             Action.Confirm -> selectedGame?.let { launch(it) }
             Action.Favorite -> selectedGame?.let { toggleFavorite(it) }
-            Action.Options -> openMenu()
-            Action.Back -> zone = Zone.Rail
+            Action.Options -> openOverlay(Overlay.Game)
+            Action.Back -> if (railNav) zone = Zone.Rail else return false
             else -> {}
         }
         return true
     }
 
-    private fun switchEntry(delta: Int, wrap: Boolean) {
+    /** L2/R2: jump to the next/previous first letter when sorted by name, otherwise a page. */
+    private fun pageTarget(games: List<Game>, d: Int, c: Int): Int {
+        val n = games.size
+        if (prefs.letterJump && prefs.sort == "name") {
+            fun letter(i: Int) = games[i].title.firstOrNull()?.uppercaseChar() ?: ' '
+            val cur = letter(gridIndex)
+            if (d > 0) {
+                var i = gridIndex
+                while (i < n && letter(i) == cur) i++
+                return if (i < n) i else n - 1
+            }
+            var i = gridIndex
+            while (i > 0 && letter(i - 1) == cur) i--
+            if (i == gridIndex || i == 0) {
+                if (i == 0) return 0
+                val prev = letter(i - 1)
+                while (i > 0 && letter(i - 1) == prev) i--
+            }
+            return i
+        }
+        val step = if (singleRow) 6 else c * rowsPerPage.coerceAtLeast(1)
+        return (gridIndex + d * step).coerceIn(0, n - 1)
+    }
+
+    internal fun switchEntry(delta: Int, wrap: Boolean) {
         val list = entries
         if (list.isEmpty()) return
         val target = if (wrap) (railIndex + delta).mod(list.size) else (railIndex + delta).coerceIn(0, list.lastIndex)
         showEntry(target)
     }
 
-    private fun showEntry(index: Int) {
+    internal fun showEntry(index: Int) {
         val entry = entries.getOrNull(index) ?: return
         currentEntryId?.let { gridMemory[it] = gridIndex }
         currentEntryId = entry.id
         store.lastEntry = entry.id
         gridIndex = (gridMemory[entry.id] ?: 0).coerceIn(0, maxOf(0, entry.games.size - 1))
+        if (prefs.perSystemMusic && prefs.music) applyMusic()
     }
 
-    // ---------- touch ----------
+    // ---------------- touch ----------------
 
     fun selectEntry(index: Int) {
         showEntry(index)
-        zone = Zone.Rail
+        zone = if (railNav) Zone.Rail else Zone.Grid
     }
 
     fun tapGame(index: Int) {
@@ -380,33 +795,10 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     fun longPressGame(index: Int) {
         gridIndex = index
         zone = Zone.Grid
-        openMenu()
+        openOverlay(Overlay.Game)
     }
 
-    fun tapSetting(index: Int) {
-        val row = settingsRows.getOrNull(index) ?: return
-        val change = row.change ?: return
-        settingsIndex = index
-        change(1)
-    }
-
-    fun tapMenu(index: Int) {
-        val row = menuRows.getOrNull(index) ?: return
-        val change = row.change ?: return
-        menuIndex = index
-        change(1)
-    }
-
-    fun closeSettings() {
-        screen = Screen.Main
-        fixSelection()
-    }
-
-    fun closeMenu() {
-        menuOpen = false
-    }
-
-    // ---------- games ----------
+    // ---------------- games ----------------
 
     fun playerFor(game: Game): Player? {
         val platform = platformById[game.platformId] ?: return null
@@ -414,25 +806,63 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun launch(game: Game) {
+        Sounds.play(Sfx.Launch)
+        if (prefs.ledFlashOnLaunch) flashLeds()
+        if (prefs.launchScreen && !prefs.lowPower) {
+            launching = game
+            viewModelScope.launch {
+                delay(650)
+                doLaunch(game)
+                delay(1200)
+                launching = null
+            }
+        } else {
+            doLaunch(game)
+        }
+    }
+
+    private fun doLaunch(game: Game) {
+        if (game.isApp) {
+            val err = AndroidApps.launch(ctx, game.appPackage)
+            log("${game.title}: ${err ?: "opened app ${game.appPackage}"}")
+            if (err != null) toast(err) else started(game, game.appPackage)
+            return
+        }
         val platform = platformById[game.platformId] ?: return
         val player = playerFor(game)
         if (player == null) {
+            Sounds.play(Sfx.Error)
+            launching = null
             toast("No emulator for ${platform.name} is installed")
+            log("${game.title}: no emulator installed for ${platform.name}")
             return
         }
-        val error = Launcher.launch(ctx, game, player)
-        if (error != null) {
-            toast(error)
+        val r = Launcher.launch(ctx, game, player)
+        log("${game.title} → ${player.name}: ${r.error ?: "started"}\n   ${r.details}")
+        if (r.error != null) {
+            Sounds.play(Sfx.Error)
+            launching = null
+            toast(r.error)
             return
         }
+        started(game, r.app)
+    }
+
+    private fun started(game: Game, pkg: String?) {
         store.addRecent(game.path)
         val old = stats[game.path] ?: PlayStats()
         stats = stats + (game.path to old.copy(lastPlayed = System.currentTimeMillis(), plays = old.plays + 1))
         store.setStats(stats)
-        session = game.path to SystemClock.elapsedRealtime()
+        session = Session(game.path, pkg, System.currentTimeMillis(), SystemClock.elapsedRealtime())
+        music.pause()
     }
 
-    private fun toggleFavorite(game: Game) {
+    internal fun log(line: String) {
+        val stamp = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        launchLog = (listOf("$stamp  $line") + launchLog).take(60)
+    }
+
+    internal fun toggleFavorite(game: Game) {
         val isFav = game.path in favorites
         favorites = if (isFav) favorites - game.path else favorites + game.path
         store.setFavorites(favorites)
@@ -440,245 +870,143 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         fixSelection()
     }
 
-    private fun toggleHidden(game: Game) {
+    internal fun toggleHidden(game: Game) {
         val hidden = game.path in hiddenGames
         hiddenGames = if (hidden) hiddenGames - game.path else hiddenGames + game.path
         store.setHiddenGames(hiddenGames)
-        toast(if (hidden) "Game shown again" else "Game hidden. Turn on \"Show hidden games\" in Settings to see it.")
+        toast(if (hidden) "Game shown again" else "Game hidden. Turn on \"Show hidden games\" to see it.")
         fixSelection()
     }
 
+    // ---------------- art ----------------
+
+    private val appIcons = HashMap<String, Any?>()
+
+    /** What to draw on a game's tile. */
     fun artModel(game: Game): Any? {
         game.localArt?.let { return File(it) }
+        sgdbArt[game.path]?.takeIf { it.isNotEmpty() }?.let { return it }
+        if (game.isApp) {
+            return appIcons.getOrPut(game.appPackage) {
+                runCatching { ctx.packageManager.getApplicationIcon(game.appPackage) }.getOrNull()
+            }
+        }
         if (!prefs.onlineArt) return null
-        val playlist = platformById[game.platformId]?.thumbnails ?: return null
-        val name = game.fileName.replace(Regex("[&*/:`<>?\\\\|\"]"), "_")
-        return "https://thumbnails.libretro.com/${Uri.encode(playlist)}/Named_Boxarts/${Uri.encode(name)}.png"
+        val folder = when (prefs.artType) {
+            "title" -> "Named_Titles"
+            "snap" -> "Named_Snaps"
+            else -> "Named_Boxarts"
+        }
+        return libretro(game, folder)
     }
 
-    private fun toast(text: String) {
+    /** The big background / hero picture for a game. */
+    fun heroModel(game: Game): Any? {
+        val m = game.meta
+        val local = when (prefs.heroArt) {
+            "fanart" -> m.fanart ?: m.screenshot
+            "title" -> m.titlescreen ?: m.screenshot
+            "cover" -> game.localArt
+            else -> m.screenshot ?: m.fanart ?: m.titlescreen
+        }
+        local?.let { return File(it) }
+        if (!game.isApp && prefs.onlineArt && prefs.heroArt != "cover") {
+            libretro(game, if (prefs.heroArt == "title") "Named_Titles" else "Named_Snaps")?.let { return it }
+        }
+        return artModel(game)
+    }
+
+    private fun libretro(game: Game, folder: String): String? {
+        val playlist = platformById[game.platformId]?.thumbnails ?: return null
+        val name = game.fileName.replace(Regex("[&*/:`<>?\\\\|\"]"), "_")
+        return "https://thumbnails.libretro.com/${Uri.encode(playlist)}/$folder/${Uri.encode(name)}.png"
+    }
+
+    /** Called when a tile's art failed: try SteamGridDB once, if a key is set. */
+    fun artFailed(game: Game) {
+        val key = prefs.sgdbKey
+        if (key.isBlank() || game.path in sgdbArt || !sgdbTried.add(game.path)) return
+        viewModelScope.launch { fetchSgdb(game, key) }
+    }
+
+    internal suspend fun fetchSgdb(game: Game, key: String): Boolean = sgdbLock.withLock {
+        val url = runCatching { SteamGridDb.findGrid(key, game.title) }.getOrNull()
+        sgdbArt = sgdbArt + (game.path to (url ?: ""))
+        store.setSgdbArt(sgdbArt)
+        url != null
+    }
+
+    /** Looks up art on SteamGridDB for every game and app without local art. */
+    internal fun fetchAllSgdb() {
+        val key = prefs.sgdbKey
+        if (key.isBlank()) {
+            toast("Add your SteamGridDB API key first")
+            return
+        }
+        val todo = (allGames + androidGames).filter { it.localArt == null && it.path !in sgdbArt }.distinctBy { it.path }
+        toast("Looking up art for ${todo.size} games…")
+        viewModelScope.launch {
+            var found = 0
+            todo.forEach { if (fetchSgdb(it, key)) found++ }
+            toast("SteamGridDB: found art for $found of ${todo.size}")
+        }
+    }
+
+    // ---------------- RetroAchievements ----------------
+
+    internal fun loadRa(quiet: Boolean = false) {
+        val u = prefs.raUser
+        val k = prefs.raKey
+        if (u.isBlank() || k.isBlank()) {
+            raStatus = "Add your username and web API key"
+            return
+        }
+        raStatus = "Connecting…"
+        viewModelScope.launch {
+            runCatching {
+                raProfile = RetroAchievements.profile(u, k)
+                raGames = RetroAchievements.recentGames(u, k)
+                raAchievements = RetroAchievements.recentAchievements(u, k)
+            }.onSuccess {
+                raStatus = "Connected as ${raProfile?.user} · ${raProfile?.points} points"
+                if (!quiet) toast("RetroAchievements connected")
+            }.onFailure {
+                raStatus = "Couldn't connect: ${it.message}"
+                if (!quiet) toast(raStatus)
+            }
+        }
+    }
+
+    // ---------------- messages ----------------
+
+    internal fun toast(text: String) {
         message = text
         messageJob?.cancel()
         messageJob = viewModelScope.launch {
-            delay(2500)
+            delay(2600)
             message = null
         }
     }
 
-    // ---------- game menu (Y) ----------
-
-    private fun openMenu() {
-        if (selectedGame == null) return
-        menuIndex = 0
-        menuOpen = true
-    }
-
-    val menuRows: List<SettingRow>
-        get() {
-            val game = selectedGame ?: return emptyList()
-            val platform = platformById[game.platformId]
-            val stat = stats[game.path]
-            val custom = gamePlayers[game.path]
-            val player = playerFor(game)
-            return buildList {
-                add(SettingRow("Play", player?.name ?: "No emulator installed") {
-                    closeMenu()
-                    launch(game)
-                })
-                add(SettingRow(if (game.path in favorites) "Remove from favorites" else "Add to favorites") {
-                    toggleFavorite(game)
-                })
-                add(SettingRow("Emulator for this game", custom ?: "Same as ${platform?.name ?: "system"}") { d ->
-                    cycleGamePlayer(game, d)
-                })
-                add(SettingRow(if (game.path in hiddenGames) "Unhide this game" else "Hide this game") {
-                    toggleHidden(game)
-                    closeMenu()
-                })
-                add(SettingRow("Details", header = true))
-                add(SettingRow("Play time", stat?.let { formatDuration(it.seconds) } ?: "Not played yet"))
-                if (stat != null && stat.lastPlayed > 0) {
-                    add(SettingRow("Last played", formatAgo(stat.lastPlayed)))
-                    add(SettingRow("Times played", stat.plays.toString()))
-                }
-                add(SettingRow("File", game.path))
-            }
-        }
-
-    private fun menuAction(a: Action): Boolean {
-        val rows = menuRows
-        when (a) {
-            Action.Up -> menuIndex = step(rows, menuIndex, -1)
-            Action.Down -> menuIndex = step(rows, menuIndex, 1)
-            Action.Confirm, Action.Right -> rows.getOrNull(menuIndex)?.change?.invoke(1)
-            Action.Left -> rows.getOrNull(menuIndex)?.change?.invoke(-1)
-            Action.Back, Action.Options, Action.Menu -> closeMenu()
-            Action.Favorite -> selectedGame?.let { toggleFavorite(it) }
-            else -> {}
-        }
-        return true
-    }
-
-    private fun cycleGamePlayer(game: Game, d: Int) {
-        val platform = platformById[game.platformId] ?: return
-        val file = File(game.path)
-        val options: List<String?> = listOf<String?>(null) +
-            platform.players.filter { it.accepts(file) && Launcher.isAvailable(ctx, it) }.map { it.name }
-        val i = (options.indexOf(gamePlayers[game.path]) + d).mod(options.size)
-        val choice = options[i]
-        gamePlayers = if (choice == null) gamePlayers - game.path else gamePlayers + (game.path to choice)
-        store.setGamePlayers(gamePlayers)
-    }
-
-    // ---------- settings ----------
-
-    private fun openSettings() {
-        rootCandidates = Scanner.candidates().map { it.absolutePath }
-        hasStorage = Environment.isExternalStorageManager()
-        settingsIndex = step(settingsRows, 0, 1)
-        screen = Screen.Settings
-    }
-
-    private fun onOff(b: Boolean) = if (b) "On" else "Off"
-
-    private fun <T> cycle(list: List<T>, current: T, d: Int): T =
-        list[(list.indexOf(current).coerceAtLeast(0) + d).mod(list.size)]
-
-    val settingsRows: List<SettingRow>
-        get() = buildList {
-            val pr = prefs
-
-            add(SettingRow("Appearance", header = true))
-            add(SettingRow("Theme", ThemeNames[pr.theme] ?: pr.theme) { d ->
-                updatePrefs { it.copy(theme = cycle(ThemeNames.keys.toList(), it.theme, d)) }
-            })
-            add(SettingRow("Accent color", Accents[pr.accent.coerceIn(0, Accents.lastIndex)].first) { d ->
-                updatePrefs { it.copy(accent = (it.accent + d).mod(Accents.size)) }
-            })
-            add(SettingRow("Tile corners", listOf("Square", "Rounded", "Round")[pr.corners.coerceIn(0, 2)]) { d ->
-                updatePrefs { it.copy(corners = (it.corners + d).mod(3)) }
-            })
-            add(SettingRow("Box art", if (pr.artFill) "Fill the tile" else "Fit inside the tile") {
-                updatePrefs { it.copy(artFill = !it.artFill) }
-            })
-            add(SettingRow("Animations", onOff(pr.animations)) { updatePrefs { it.copy(animations = !it.animations) } })
-
-            add(SettingRow("Layout", header = true))
-            add(SettingRow("Style", if (pr.layout == "carousel") "Carousel" else "Grid") {
-                updatePrefs { it.copy(layout = if (it.layout == "carousel") "grid" else "carousel") }
-            })
-            add(SettingRow("Grid size", listOf("Small", "Medium", "Large")[pr.gridSize.coerceIn(0, 2)]) { d ->
-                updatePrefs { it.copy(gridSize = (it.gridSize + d).mod(3)) }
-            })
-            add(SettingRow("Game names under covers", onOff(pr.showTitles)) { updatePrefs { it.copy(showTitles = !it.showTitles) } })
-            add(SettingRow("Clock", onOff(pr.showClock)) { updatePrefs { it.copy(showClock = !it.showClock) } })
-            add(SettingRow("24-hour clock", onOff(pr.clock24)) { updatePrefs { it.copy(clock24 = !it.clock24) } })
-            add(SettingRow("Battery level", onOff(pr.showBattery)) { updatePrefs { it.copy(showBattery = !it.showBattery) } })
-            add(SettingRow("Button hints", onOff(pr.showHints)) { updatePrefs { it.copy(showHints = !it.showHints) } })
-
-            add(SettingRow("Library", header = true))
-            add(SettingRow("ROM folder", romRoot ?: "Not found") { d -> cycleRoot(d) })
-            add(SettingRow("Sort games by", SortNames[pr.sort] ?: pr.sort) { d ->
-                updatePrefs { it.copy(sort = cycle(SortNames.keys.toList(), it.sort, d)) }
-            })
-            add(SettingRow("Recent list", onOff(pr.showRecent)) { updatePrefs { it.copy(showRecent = !it.showRecent) } })
-            add(SettingRow("Favorites list", onOff(pr.showFavorites)) { updatePrefs { it.copy(showFavorites = !it.showFavorites) } })
-            add(SettingRow("Show hidden games and systems", onOff(pr.showHidden)) { updatePrefs { it.copy(showHidden = !it.showHidden) } })
-            add(SettingRow("Download box art", onOff(pr.onlineArt)) { updatePrefs { it.copy(onlineArt = !it.onlineArt) } })
-            add(SettingRow("Rescan library", if (scanning) "Scanning…" else "$gameCount games") {
-                rescan()
-                toast("Rescanning your games…")
-            })
-
-            add(SettingRow("Controls", header = true))
-            add(SettingRow("Swap A and B", onOff(pr.swapAB)) { updatePrefs { it.copy(swapAB = !it.swapAB) } })
-            add(SettingRow("Vibrate when moving", onOff(pr.haptics)) { updatePrefs { it.copy(haptics = !it.haptics) } })
-
-            val withGames = platforms.filter { library.containsKey(it.id) }
-            if (withGames.isNotEmpty()) {
-                add(SettingRow("Emulators", header = true))
-                withGames.forEach { p ->
-                    val chosen = platformChoices[p.id]
-                    val auto = Launcher.pick(ctx, p, null, null, null)
-                    val value = when {
-                        chosen != null -> chosen + if (p.players.firstOrNull { it.name == chosen }?.let { Launcher.isAvailable(ctx, it) } == true) "" else " (not installed)"
-                        auto != null -> "Auto: ${auto.name}"
-                        else -> "None installed"
-                    }
-                    add(SettingRow(p.name, value) { d -> cyclePlatformPlayer(p, d) })
-                }
-
-                add(SettingRow("Systems shown", header = true))
-                withGames.forEach { p ->
-                    add(SettingRow(p.name, if (p.id in hiddenPlatforms) "Hidden" else "Shown") { togglePlatform(p) })
-                }
-            }
-
-            add(SettingRow("Permissions", header = true))
-            add(SettingRow("Storage access", if (hasStorage) "Allowed" else "Not allowed — press A") { requestStorage() })
-            add(SettingRow("Use as home screen", "Open Android setting") { openSystemSetting(Settings.ACTION_HOME_SETTINGS) })
-            add(SettingRow("All app permissions", "Open Android setting") {
-                openSystemSetting(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, withPackage = true)
-            })
-
-            add(SettingRow("About", header = true))
-            add(SettingRow("Version", runCatching {
-                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
-            }.getOrNull() ?: "?"))
-            add(SettingRow("Known systems", "${platforms.size} systems, ${platforms.sumOf { it.players.size }} emulator setups"))
-        }
-
-    private fun settingsAction(a: Action): Boolean {
-        val rows = settingsRows
-        when (a) {
-            Action.Up -> settingsIndex = step(rows, settingsIndex, -1)
-            Action.Down -> settingsIndex = step(rows, settingsIndex, 1)
-            Action.PageUp -> repeat(6) { settingsIndex = step(rows, settingsIndex, -1) }
-            Action.PageDown -> repeat(6) { settingsIndex = step(rows, settingsIndex, 1) }
-            Action.Confirm, Action.Right -> rows.getOrNull(settingsIndex)?.change?.invoke(1)
-            Action.Left -> rows.getOrNull(settingsIndex)?.change?.invoke(-1)
-            Action.Back, Action.Menu -> closeSettings()
-            else -> {}
-        }
-        return true
-    }
-
-    /** Next selectable row in direction [d], or the same row at the ends. */
-    private fun step(rows: List<SettingRow>, from: Int, d: Int): Int {
-        var i = from + d
-        while (i in rows.indices && rows[i].change == null) i += d
-        return if (i in rows.indices) i else from
-    }
-
-    private fun cycleRoot(d: Int) {
-        val list = (rootCandidates + listOfNotNull(romRoot)).distinct()
-        if (list.isEmpty()) {
-            toast("No ROM folder found. Make a folder called ROMs on your SD card or internal storage.")
-            return
-        }
-        val next = cycle(list, romRoot ?: list.first(), d)
-        if (next != romRoot) setRoot(next)
-    }
-
-    private fun cyclePlatformPlayer(p: Platform, d: Int) {
-        val options: List<String?> = listOf<String?>(null) + p.players.filter { Launcher.isAvailable(ctx, it) }.map { it.name }
-        val i = (options.indexOf(platformChoices[p.id]) + d).mod(options.size)
-        val choice = options[i]
-        store.setPlayer(p.id, choice)
-        platformChoices = if (choice == null) platformChoices - p.id else platformChoices + (p.id to choice)
-    }
-
-    private fun togglePlatform(p: Platform) {
-        hiddenPlatforms = if (p.id in hiddenPlatforms) hiddenPlatforms - p.id else hiddenPlatforms + p.id
-        store.setHiddenPlatforms(hiddenPlatforms)
+    override fun onCleared() {
+        music.stop()
+        super.onCleared()
     }
 
     companion object {
-        val ThemeNames = linkedMapOf("amoled" to "AMOLED black", "dark" to "Dark gray", "light" to "Light")
-        val SortNames = linkedMapOf("name" to "Name", "recent" to "Recently played", "playtime" to "Most played")
+        val ThemeNames = linkedMapOf("amoled" to "AMOLED black", "dark" to "Dark gray", "midnight" to "Midnight blue", "light" to "Light")
+        val SortNames = linkedMapOf(
+            "name" to "Name", "recent" to "Recently played", "playtime" to "Most played", "added" to "Date added",
+            "year" to "Release year", "rating" to "Rating", "platform" to "System",
+        )
+        val LayoutNames = linkedMapOf(
+            "row" to "Home row (with info card)", "grid" to "Grid", "carousel" to "Carousel",
+            "coverflow" to "Cover flow", "list" to "List with details",
+        )
         val Accents = listOf(
-            "Mint" to 0xFF5EE6C8, "Sky" to 0xFF5AB4FF, "Violet" to 0xFFA98BFF, "Pink" to 0xFFFF7AB6,
-            "Orange" to 0xFFFF9A4D, "Yellow" to 0xFFFFD54D, "Red" to 0xFFFF5C5C, "White" to 0xFFEDEDED,
+            "Mint" to 0xFF5EE6C8, "Sky" to 0xFF5AB4FF, "Violet" to 0xFF8C6BFF, "Pink" to 0xFFFF7AB6,
+            "Orange" to 0xFFFF9A4D, "Yellow" to 0xFFFFD54D, "Red" to 0xFFFF5C5C, "Lime" to 0xFFB6F25C,
+            "Cyan" to 0xFF35E0F0, "White" to 0xFFEDEDED,
         )
 
         fun formatDuration(seconds: Long): String = when {
