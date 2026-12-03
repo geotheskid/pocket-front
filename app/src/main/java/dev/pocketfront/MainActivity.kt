@@ -10,6 +10,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -26,8 +27,13 @@ class MainActivity : ComponentActivity() {
     private var lastSource = 0
     private var lastKeyDirAt = 0L
 
+    private val resultLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        vm.onResume()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        vm.activityLauncher = { intent -> resultLauncher.launch(intent) }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         hideSystemBars()
         setContent { PocketFrontApp(vm) }
@@ -62,7 +68,7 @@ class MainActivity : ComponentActivity() {
         if (event.action == KeyEvent.ACTION_DOWN) {
             if (event.repeatCount == 0) {
                 emit(action, SOURCE_KEY)
-            } else if (action.isDirection && SystemClock.uptimeMillis() - lastDirAt >= 85) {
+            } else if (action.isDirection && SystemClock.uptimeMillis() - lastDirAt >= 55) {
                 // Held D-pad: keep moving, but at a readable speed.
                 emit(action, SOURCE_KEY)
             }
@@ -85,10 +91,10 @@ class MainActivity : ComponentActivity() {
             // Count each press once.
             if (source == SOURCE_KEY) {
                 lastKeyDirAt = now
-            } else if (now - lastKeyDirAt < 400) {
+            } else if (now - lastKeyDirAt < 250) {
                 return
             }
-            if (action == lastDir && source != lastSource && now - lastDirAt < 150) return
+            if (action == lastDir && source != lastSource && now - lastDirAt < 90) return
             lastDir = action
             lastDirAt = now
             lastSource = source
@@ -129,35 +135,51 @@ object Input {
     }
 }
 
-/** Turns the left stick (and D-pad axes) into repeating moves. */
+/**
+ * Turns the left stick (and D-pad axes) into moves.
+ * Moves once the instant you push, starts repeating quickly, and speeds up the longer
+ * (and the further) you hold it.
+ */
 class StickRepeater(private val onMove: (Action) -> Unit) {
     private val handler = Handler(Looper.getMainLooper())
     private var current: Action? = null
+    private var repeats = 0
+    private var magnitude = 0f
+
     private val repeater = object : Runnable {
         override fun run() {
             val a = current ?: return
             onMove(a)
-            handler.postDelayed(this, 110)
+            repeats++
+            // 120ms at first, down to 40ms; pushing harder makes it faster.
+            val base = (120 - repeats * 10).coerceAtLeast(40)
+            val delay = (base * (1.25f - 0.45f * magnitude)).toLong().coerceAtLeast(35)
+            handler.postDelayed(this, delay)
         }
     }
 
     fun update(e: MotionEvent) {
         val hx = e.getAxisValue(MotionEvent.AXIS_HAT_X)
         val hy = e.getAxisValue(MotionEvent.AXIS_HAT_Y)
-        val x = if (abs(hx) > 0.5f) hx else e.getAxisValue(MotionEvent.AXIS_X)
-        val y = if (abs(hy) > 0.5f) hy else e.getAxisValue(MotionEvent.AXIS_Y)
+        val hat = abs(hx) > 0.5f || abs(hy) > 0.5f
+        val x = if (hat) hx else e.getAxisValue(MotionEvent.AXIS_X)
+        val y = if (hat) hy else e.getAxisValue(MotionEvent.AXIS_Y)
+        val m = kotlin.math.sqrt(x * x + y * y).coerceAtMost(1f)
+        magnitude = m
+        // Hysteresis: press at 0.45, let go below 0.3, so it never flickers at the edge.
+        val threshold = if (current == null) 0.45f else 0.3f
         val dir = when {
-            abs(x) < 0.55f && abs(y) < 0.55f -> null
+            m < threshold -> null
             abs(x) > abs(y) -> if (x > 0) Action.Right else Action.Left
             else -> if (y > 0) Action.Down else Action.Up
         }
-        if (dir != current) {
-            handler.removeCallbacks(repeater)
-            current = dir
-            if (dir != null) {
-                onMove(dir)
-                handler.postDelayed(repeater, 380)
-            }
+        if (dir == current) return
+        handler.removeCallbacks(repeater)
+        current = dir
+        repeats = 0
+        if (dir != null) {
+            onMove(dir)
+            handler.postDelayed(repeater, 240)
         }
     }
 

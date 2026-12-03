@@ -38,6 +38,7 @@ data class Prefs(
     val videoSound: Boolean = false,
     val animations: String = "subtle",     // off, subtle, bouncy
     val fontScale: Int = 1,                // 0 small, 1 normal, 2 large
+    val uiScale: Int = 1,                  // 0 compact, 1 normal, 2 big (the screen is laid out at a fixed width)
     val sounds: Boolean = true,
     val music: Boolean = false,
     val musicVolume: Int = 5,              // 0..10
@@ -116,6 +117,8 @@ data class Prefs(
     // ---- Retroid Pocket hardware ----
     val ledMode: String = "system",        // system (leave alone), off, accent, game, platform, battery, custom
     val ledColor: Int = 0xFF5EE6C8.toInt(),
+    val ledColorRight: Int = 0,            // 0 = same as the left stick
+    val ledBrightness: Int = 80,           // percent
     val ledFlashOnLaunch: Boolean = true,
 ) {
     /** Copies the look and layout from [other], keeping library, account and system settings. */
@@ -132,7 +135,7 @@ data class Prefs(
         startOn = startOn, music = music, musicVolume = musicVolume, musicShuffle = musicShuffle,
         wallpaperFile = wallpaperFile, filter = filter, kiosk = kiosk, kioskPin = kioskPin,
         screensaver = screensaver, screensaverMinutes = screensaverMinutes, launchScreen = launchScreen,
-        ledMode = ledMode, ledColor = ledColor, ledFlashOnLaunch = ledFlashOnLaunch, perSystemMusic = perSystemMusic,
+        ledMode = ledMode, ledColor = ledColor, ledColorRight = ledColorRight, ledBrightness = ledBrightness, ledFlashOnLaunch = ledFlashOnLaunch, perSystemMusic = perSystemMusic,
     )
 }
 

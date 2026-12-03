@@ -308,10 +308,17 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         else -> platformById[game.platformId]?.name ?: game.platformId
     }
 
+    private val normCache = HashMap<String, String>()
+
+    /** Title in lowercase letters and digits, cached because it's needed for every tile. */
+    fun normalized(game: Game): String = normCache.getOrPut(game.title) { Scanner.normalize(game.title) }
+
     fun raProgress(game: Game): RaSummary? {
         if (!game.isFile) return null
         raIds[game.path]?.takeIf { it > 0 }?.let { id -> raGameProgress[id]?.let { return RaSummary(it.achieved, it.possible) } }
-        return raByTitle[Scanner.normalize(game.title)]?.let { RaSummary(it.achieved, it.possible) }
+        val byTitle = raByTitle
+        if (byTitle.isEmpty()) return null
+        return byTitle[normalized(game)]?.let { RaSummary(it.achieved, it.possible) }
     }
 
     // ---------------- startup ----------------
@@ -362,6 +369,13 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             open = { SystemControls.open(it, android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) },
         ),
         PermStep(
+            "home", "Home screen",
+            "Makes #1skids frontend your home screen, so the RP5 starts straight into your games and the Home button brings you back here.",
+            required = false,
+            granted = { isHomeApp() },
+            open = { requestHome() },
+        ),
+        PermStep(
             "install", "Install updates",
             "Lets #1skids frontend install its own updates when you press Update, so you never have to download the APK by hand.",
             required = false,
@@ -404,6 +418,25 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         permSteps.indexOfFirst { !it.granted(ctx) && it.id !in skippedSteps }.let { if (it < 0) permSteps.size else it }
 
     val grantedCount: Int get() = permSteps.count { it.granted(ctx) }
+
+    /** Set by the activity: starts an intent that returns a result (needed for the home screen request). */
+    var activityLauncher: ((android.content.Intent) -> Unit)? = null
+
+    fun isHomeApp(): Boolean = runCatching {
+        val rm = ctx.getSystemService(android.app.role.RoleManager::class.java)
+        rm.isRoleHeld(android.app.role.RoleManager.ROLE_HOME)
+    }.getOrDefault(false)
+
+    fun requestHome() {
+        val rm = runCatching { ctx.getSystemService(android.app.role.RoleManager::class.java) }.getOrNull()
+        val launcher = activityLauncher
+        if (rm != null && launcher != null && rm.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME)) {
+            runCatching { launcher(rm.createRequestRoleIntent(android.app.role.RoleManager.ROLE_HOME)) }
+                .onFailure { SystemControls.open(ctx, android.provider.Settings.ACTION_HOME_SETTINGS) }
+        } else {
+            SystemControls.open(ctx, android.provider.Settings.ACTION_HOME_SETTINGS)
+        }
+    }
 
     fun grantCurrent() {
         permSteps.getOrNull(setupStep)?.open?.invoke(ctx)
@@ -522,7 +555,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         if (before.soundPack != prefs.soundPack || before.soundVolume != prefs.soundVolume) {
             Sounds.configure(ctx, prefs.soundPack, prefs.soundVolume, prefs.roots)
         }
-        if (before.ledMode != prefs.ledMode || before.ledColor != prefs.ledColor || before.accent != prefs.accent) applyLeds()
+        if (before.ledMode != prefs.ledMode || before.ledColor != prefs.ledColor || before.accent != prefs.accent ||
+            before.ledColorRight != prefs.ledColorRight || before.ledBrightness != prefs.ledBrightness
+        ) applyLeds(force = true)
         fixSelection()
     }
 
@@ -541,25 +576,65 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------- RP5 thumbstick lights ----------------
 
     private var ledJob: Job? = null
+    private var ledEffectJob: Job? = null
 
-    /** Sets the stick lights to match the current mode. Debounced, so scrolling doesn't spam the hardware. */
-    fun applyLeds() {
+    /** The colors the current mode wants: (on, left, right). */
+    private fun ledTarget(): Triple<Boolean, Int, Int> {
+        val p = prefs
+        fun both(c: Int) = Triple(true, c, c)
+        return when (p.ledMode) {
+            "off" -> Triple(false, 0, 0)
+            "custom" -> Triple(true, p.ledColor, if (p.ledColorRight == 0) p.ledColor else p.ledColorRight)
+            "game" -> both(dynamicAccent?.toInt() ?: accentArgb())
+            "platform" -> both(selectedGame?.platformId?.let { StickLights.platformColor(it) } ?: accentArgb())
+            "battery" -> both(StickLights.batteryColor(SystemControls.battery(ctx).first))
+            else -> both(accentArgb())
+        }
+    }
+
+    /** Sets the stick lights to match the current mode. Debounced, so scrolling doesn't flood the hardware. */
+    fun applyLeds(force: Boolean = false) {
         val mode = prefs.ledMode
-        if (mode == "system") return
+        ledEffectJob?.cancel()
         ledJob?.cancel()
+        if (mode == "system") return
+        if (mode == "rainbow" || mode == "breathing") {
+            startLedEffect()
+            return
+        }
         ledJob = viewModelScope.launch {
-            delay(250)
-            withContext(Dispatchers.IO) {
-                when (mode) {
-                    "off" -> StickLights.setOn(ctx, false)
-                    "custom" -> StickLights.setColor(ctx, prefs.ledColor)
-                    "accent" -> StickLights.setColor(ctx, accentArgb())
-                    "game" -> StickLights.setColor(ctx, dynamicAccent?.toInt() ?: accentArgb())
-                    "platform" -> StickLights.setColor(ctx, selectedGame?.platformId?.let { StickLights.platformColor(it) } ?: accentArgb())
-                    "battery" -> StickLights.setColor(ctx, StickLights.batteryColor(SystemControls.battery(ctx).first))
+            delay(if (force) 0 else 200)
+            val (on, l, r) = ledTarget()
+            val bright = prefs.ledBrightness
+            ledInfo = withContext(Dispatchers.IO) { StickLights.apply(ctx, on, l, r, bright, force) }
+                .let { if (it == "No change") ledInfo else it }
+        }
+    }
+
+    /** Rainbow and breathing effects run while the frontend is on screen. */
+    private fun startLedEffect() {
+        val mode = prefs.ledMode
+        ledEffectJob = viewModelScope.launch(Dispatchers.IO) {
+            val base = accentArgb()
+            ledInfo = StickLights.apply(ctx, true, base, base, prefs.ledBrightness, force = true)
+            var t = 0f
+            while (true) {
+                if (mode == "rainbow") {
+                    val c = StickLights.hueColor(t * 18f)
+                    StickLights.color(ctx, c, StickLights.hueColor(t * 18f + 180f))
+                } else {
+                    val wave = (kotlin.math.sin(t / 3.0) + 1) / 2
+                    StickLights.brightness(ctx, (15 + wave * (prefs.ledBrightness - 15).coerceAtLeast(5)).toInt())
                 }
+                t += 1f
+                delay(250)
             }
         }
+    }
+
+    private fun stopLedEffect() {
+        ledEffectJob?.cancel()
+        ledEffectJob = null
     }
 
     private fun accentArgb(): Int = Accents[prefs.accent.coerceIn(0, Accents.lastIndex)].second.toInt()
@@ -567,10 +642,27 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     /** A quick white flash on the sticks when a game starts. */
     private fun flashLeds() {
         if (prefs.ledMode == "system" || prefs.ledMode == "off") return
+        stopLedEffect()
         viewModelScope.launch(Dispatchers.IO) {
-            StickLights.setColor(ctx, 0xFFFFFFFF.toInt())
-            delay(350)
-            applyLeds()
+            StickLights.reset()
+            StickLights.apply(ctx, true, 0xFFFFFFFF.toInt(), 0xFFFFFFFF.toInt(), 100, force = true)
+            delay(400)
+            StickLights.reset()
+            val (on, l, r) = ledTarget()
+            StickLights.apply(ctx, on, l, r, prefs.ledBrightness, force = true)
+        }
+    }
+
+    /** Lights a test pattern so you can check the lights respond. */
+    fun testLeds() {
+        stopLedEffect()
+        viewModelScope.launch(Dispatchers.IO) {
+            listOf(0xFFFF2D2D, 0xFF3DDC84, 0xFF2D6BFF, 0xFFFFFFFF).forEach { c ->
+                StickLights.apply(ctx, true, c.toInt(), c.toInt(), 100, force = true)
+                delay(450)
+            }
+            StickLights.reset()
+            withContext(Dispatchers.Main) { applyLeds(force = true) }
         }
     }
 
@@ -597,6 +689,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onPause() {
         music.pause()
+        stopLedEffect()
     }
 
     /** Adds the time spent in the game to its play time. */
@@ -939,9 +1032,22 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------- art ----------------
 
     private val appIcons = HashMap<String, Any?>()
+    private val artCache = HashMap<String, Any?>()
+    private var artCacheKey = ""
 
-    /** What to draw on a game's tile. */
+    /** What to draw on a game's tile. Cached: tiles ask for it on every redraw. */
     fun artModel(game: Game): Any? {
+        // Reading these keeps tiles updating when any of them change.
+        val key = "${prefs.onlineArt}|${prefs.artType}|${sgdbArt.size}|${raBoxArt.size}|${platforms.size}"
+        if (key != artCacheKey) {
+            artCache.clear()
+            artCacheKey = key
+        }
+        if (artCache.containsKey(game.path)) return artCache[game.path]
+        return computeArt(game).also { artCache[game.path] = it }
+    }
+
+    private fun computeArt(game: Game): Any? {
         game.localArt?.let { return File(it) }
         sgdbArt[game.path]?.takeIf { it.isNotEmpty() }?.let { return it }
         if (game.isSteam) return "${Steam.CDN}/${game.steamAppId}/library_600x900.jpg"
@@ -979,7 +1085,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun libretro(game: Game, folder: String): String? {
         val playlist = platformById[game.platformId]?.thumbnails ?: return null
-        val name = game.fileName.replace(Regex("[&*/:`<>?\\\\|\"]"), "_")
+        val name = game.fileName.replace(BadThumbChars, "_")
         return "https://thumbnails.libretro.com/${Uri.encode(playlist)}/$folder/${Uri.encode(name)}.png"
     }
 
@@ -1055,6 +1161,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        private val BadThumbChars = Regex("[&*/:`<>?\\\\|\"]")
         val ThemeNames = linkedMapOf("amoled" to "AMOLED black", "dark" to "Dark gray", "midnight" to "Midnight blue", "light" to "Light")
         val SortNames = linkedMapOf(
             "name" to "Name", "recent" to "Recently played", "playtime" to "Most played", "added" to "Date added",

@@ -47,6 +47,8 @@ object PServer {
             "appops set $pkg WRITE_SETTINGS allow",
             "appops set $pkg GET_USAGE_STATS allow",
             "appops set $pkg REQUEST_INSTALL_PACKAGES allow",
+            "pm grant $pkg android.permission.WRITE_SECURE_SETTINGS",
+            "cmd role add-role-holder android.app.role.HOME $pkg",
             "cmd notification allow_listener $listener",
             "cmd notification allow_dnd $pkg",
         ).joinToString("; ")
@@ -54,45 +56,73 @@ object PServer {
     }
 }
 
-/** The RP5's thumbstick lights. */
+/**
+ * The RP5's thumbstick lights, through the same system settings Android's own light controls use:
+ * - joystick_light_enabled: "L,R" with 1/0 per stick
+ * - joystick_led_light_picker_color: "#ffRRGGBB,#ffRRGGBB" (left, right)
+ * - led_light_brightness_percent: 0..100
+ */
 object StickLights {
     private const val KEY_ENABLED = "joystick_light_enabled"
     private const val KEY_COLOR = "joystick_led_light_picker_color"
+    private const val KEY_BRIGHT = "led_light_brightness_percent"
 
-    private var lastWrite = ""
+    private var lastState = ""
 
-    /** True when this device has the stick-light setting at all. */
-    fun supported(ctx: Context): Boolean =
-        runCatching { Settings.System.getString(ctx.contentResolver, KEY_ENABLED) }.getOrNull() != null
+    fun hex(argb: Int): String = "#ff%06x".format(argb and 0xFFFFFF)
 
-    fun state(ctx: Context): String {
-        val on = runCatching { Settings.System.getString(ctx.contentResolver, KEY_ENABLED) }.getOrNull()
-        val color = runCatching { Settings.System.getString(ctx.contentResolver, KEY_COLOR) }.getOrNull()
-        return "enabled=${on ?: "?"} color=${color ?: "?"}"
+    private fun read(ctx: Context, key: String): String? =
+        runCatching { Settings.System.getString(ctx.contentResolver, key) }.getOrNull()
+            ?: PServer.exec("settings get system $key")?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
+
+    /** Writes one setting. Returns how it was written, or null if every route was blocked. */
+    private fun put(ctx: Context, key: String, value: String): String? {
+        if (runCatching { Settings.System.putString(ctx.contentResolver, key, value) }.getOrDefault(false)) return "Android settings"
+        // Quote the value: a bare # would start a shell comment. Values are only hex, digits and commas.
+        if (PServer.exec("settings put system $key '$value'") != null) return "system service"
+        return null
     }
 
-    fun setOn(ctx: Context, on: Boolean) = write(ctx, KEY_ENABLED, if (on) "1,1" else "0,0")
-
-    /** Sets both sticks to one color (ARGB). */
-    fun setColor(ctx: Context, argb: Int) {
-        setOn(ctx, true)
-        write(ctx, KEY_COLOR, (argb or 0xFF000000.toInt()).toString())
+    /**
+     * Sets the lights. Returns a one-line status for Settings.
+     * Skips writing when nothing changed, unless [force] is set.
+     */
+    fun apply(ctx: Context, on: Boolean, left: Int, right: Int, brightness: Int, force: Boolean = false): String {
+        val state = "$on|$left|$right|$brightness"
+        if (!force && state == lastState) return "No change"
+        lastState = state
+        val via = put(ctx, KEY_ENABLED, if (on) "1,1" else "0,0")
+            ?: return "Blocked: Android refused the change and the system service isn't available"
+        if (on) {
+            put(ctx, KEY_COLOR, "${hex(left)},${hex(right)}")
+            put(ctx, KEY_BRIGHT, brightness.coerceIn(1, 100).toString())
+        }
+        val now = read(ctx, KEY_ENABLED)
+        return when {
+            now == null -> "Sent via $via (couldn't read back)"
+            now.startsWith(if (on) "1" else "0") -> (if (on) "On · ${hex(left)} / ${hex(right)} · $brightness%" else "Off") + " · via $via"
+            else -> "Sent via $via, but the device still reports $now"
+        }
     }
 
-    private fun write(ctx: Context, key: String, value: String) {
-        val tag = "$key=$value"
-        if (tag == lastWrite) return
-        lastWrite = tag
-        // Try the normal settings API first; the firmware may refuse it from a normal app.
-        val ok = runCatching { Settings.System.putString(ctx.contentResolver, key, value) }.getOrDefault(false)
-        if (!ok) PServer.exec("settings put system $key $value", wait = false)
+    /** Writes only the color, for smooth effects. */
+    fun color(ctx: Context, left: Int, right: Int) {
+        put(ctx, KEY_COLOR, "${hex(left)},${hex(right)}")
     }
 
-    /** Everything the device reports about its lights, for troubleshooting. */
-    fun diagnostics(): String {
-        val settings = PServer.exec("settings list system | grep -iE 'joystick|led|light|rgb'") ?: return "System service not available"
-        val leds = PServer.exec("ls /sys/class/leds") ?: ""
-        return (settings.trim() + "\nLEDs: " + leds.trim().replace("\n", " ")).trim()
+    fun brightness(ctx: Context, percent: Int) {
+        put(ctx, KEY_BRIGHT, percent.coerceIn(1, 100).toString())
+    }
+
+    fun reset() {
+        lastState = ""
+    }
+
+    /** What the device currently reports, for troubleshooting. */
+    fun diagnostics(ctx: Context): String {
+        val values = listOf(KEY_ENABLED, KEY_COLOR, KEY_BRIGHT).joinToString(" · ") { "${it.substringAfterLast('_')}=${read(ctx, it) ?: "?"}" }
+        val service = if (PServer.available()) "system service available" else "system service missing"
+        return "$values · $service"
     }
 
     /** Battery level as a color: green → yellow → red. */
@@ -108,4 +138,6 @@ object StickLights {
         val hue = (id.hashCode().toLong() and 0xFFFFFFFF).toFloat() % 360f
         return android.graphics.Color.HSVToColor(floatArrayOf(hue, 0.85f, 1f))
     }
+
+    fun hueColor(hue: Float): Int = android.graphics.Color.HSVToColor(floatArrayOf(hue % 360f, 1f, 1f))
 }

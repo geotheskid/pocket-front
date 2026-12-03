@@ -33,6 +33,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -91,6 +93,12 @@ fun PocketFrontApp(vm: LibraryViewModel) {
     val motion = remember(prefs) { motionFor(prefs) }
     val density = LocalDensity.current
     val scale = listOf(0.88f, 1f, 1.15f)[prefs.fontScale.coerceIn(0, 2)]
+    // Lay the screen out at a fixed width (like a console UI), so it looks the same whatever
+    // display size Android is set to, and nothing runs off the edge or overlaps.
+    val ctx = LocalContext.current
+    val widthPx = maxOf(ctx.resources.displayMetrics.widthPixels, ctx.resources.displayMetrics.heightPixels)
+    val virtualWidth = listOf(800f, 720f, 640f)[prefs.uiScale.coerceIn(0, 2)]
+    val uiDensity = (widthPx / virtualWidth).coerceAtLeast(1f)
     val scheme = if (pal.light) lightColorScheme(background = pal.bg, surface = pal.panel, primary = pal.accent)
     else darkColorScheme(background = pal.bg, surface = pal.panel, primary = pal.accent)
 
@@ -105,7 +113,7 @@ fun PocketFrontApp(vm: LibraryViewModel) {
         CompositionLocalProvider(
             LocalPalette provides pal,
             LocalMotion provides motion,
-            LocalDensity provides Density(density.density, density.fontScale * scale),
+            LocalDensity provides Density(uiDensity, density.fontScale * scale),
         ) {
             Box(Modifier.fillMaxSize().background(pal.bg)) {
                 when (vm.screen) {
@@ -181,7 +189,7 @@ fun SetupScreen(vm: LibraryViewModel) {
             )
         )
         Column(
-            Modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 22.dp),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 40.dp, vertical = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -219,7 +227,7 @@ fun SetupScreen(vm: LibraryViewModel) {
                     color = pal.dim, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.widthIn(max = 500.dp),
                 )
                 Spacer(Modifier.height(20.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Pill("$confirm  Allow", primary = true) { vm.grantCurrent() }
                     if (vm.pserver) Pill("Y  Allow everything at once", primary = false) { vm.grantAllAutomatically() }
                     if (!step.required) Pill("$back  Skip", primary = false) { vm.skipCurrent() }
@@ -396,7 +404,7 @@ private fun OverlayLayer(vm: LibraryViewModel) {
         ) {
             Column(
                 Modifier
-                    .then(if (side) Modifier.width(380.dp).fillMaxHeight().padding(12.dp) else Modifier.width(560.dp).fillMaxHeight(0.88f))
+                    .then(if (side) Modifier.width(340.dp).fillMaxHeight().padding(10.dp) else Modifier.fillMaxWidth(0.8f).widthIn(max = 600.dp).fillMaxHeight(0.88f))
                     .clip(pal.cardCorner)
                     .background(if (pal.glass) pal.panel.copy(alpha = 0.92f) else pal.panel)
                     .border(1.dp, pal.text.copy(alpha = 0.08f), pal.cardCorner)
@@ -434,10 +442,12 @@ private fun KeyboardLayer(vm: LibraryViewModel) {
             val state = kb ?: return@AnimatedVisibility
             Column(
                 Modifier
+                    .widthIn(max = 620.dp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
                     .background(pal.panel.copy(alpha = 0.97f))
-                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                    .border(1.dp, pal.text.copy(alpha = 0.08f), RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
                 Text(state.title, color = pal.dim, fontSize = 12.sp)
                 Text(
@@ -449,7 +459,7 @@ private fun KeyboardLayer(vm: LibraryViewModel) {
                     Spacer(Modifier.height(6.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         itemsIndexed(results) { _, g ->
-                            Column(Modifier.width(74.dp)) {
+                            Column(Modifier.width(52.dp)) {
                                 AsyncImage(
                                     vm.artModel(g), null, contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxWidth().aspectRatio(0.72f).clip(pal.corner).background(pal.tile),
@@ -472,15 +482,16 @@ private fun KeyboardLayer(vm: LibraryViewModel) {
                             Text(
                                 label,
                                 color = if (sel) pal.onAccent else pal.text,
-                                fontSize = 15.sp,
+                                fontSize = if (key.length > 1) 12.sp else 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 textAlign = TextAlign.Center,
+                                maxLines = 1,
                                 modifier = Modifier
                                     .weight(if (key == "Space") 2f else 1f)
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(if (sel) pal.accent else pal.tile)
                                     .clickable { vm.pressKey(r, c) }
-                                    .padding(vertical = 8.dp),
+                                    .padding(vertical = 6.dp),
                             )
                         }
                     }

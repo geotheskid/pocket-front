@@ -20,6 +20,16 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -184,10 +194,16 @@ private fun Wallpaper(vm: LibraryViewModel) {
     val pal = LocalPalette.current
     val prefs = vm.prefs
     Box(Modifier.fillMaxSize().background(pal.bg)) {
-        val model: Any? = when (prefs.wallpaper) {
+        val target: Any? = when (prefs.wallpaper) {
             "game" -> vm.selectedGame?.let { vm.heroModel(it) }
             "custom" -> prefs.wallpaperFile?.let { File(it) }
             else -> null
+        }
+        // Only change the big background once you stop on a game, so scrolling stays smooth.
+        var model by remember { mutableStateOf(target) }
+        LaunchedEffect(target) {
+            if (model != null) delay(260)
+            model = target
         }
         if (prefs.wallpaper == "gradient") {
             Box(
@@ -397,34 +413,44 @@ private fun Rail(vm: LibraryViewModel, modifier: Modifier) {
 @Composable
 private fun RowHome(vm: LibraryViewModel, entry: RailEntry) {
     val density = LocalDensity.current
-    val tileSize = listOf(104.dp, 132.dp, 164.dp)[vm.prefs.gridSize.coerceIn(0, 2)]
     val aspect = tileAspect(vm)
     val state = remember(entry.id) { LazyListState(maxOf(0, vm.gridIndex - 1)) }
     val focused = vm.zone == Zone.Grid
-    val tileWidth = tileSize * aspect
     val leadPx = with(density) { 22.dp.toPx() }
     LaunchedEffect(vm.gridIndex, entry.id) {
         // Keep the selection near the left, like a console home row.
         state.animateScrollToItem(maxOf(0, vm.gridIndex - 1), if (vm.gridIndex == 0) 0 else -leadPx.toInt())
     }
-    Column(Modifier.fillMaxSize()) {
-        LazyRow(
-            state = state,
-            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().height(tileSize + 34.dp + if (vm.prefs.labels != "off") 18.dp else 0.dp),
-        ) {
-            listItemsIndexed(entry.games, key = { _, g -> g.path }) { i, g ->
-                GameTile(
-                    vm, g, selected = i == vm.gridIndex, focused = focused,
-                    modifier = Modifier.width(tileWidth), aspect = aspect, grow = 1.12f,
-                    onClick = { vm.tapGame(i) }, onLongClick = { vm.longPressGame(i) },
-                )
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val labels = vm.prefs.labels != "off"
+        val wanted = listOf(96.dp, 124.dp, 156.dp)[vm.prefs.gridSize.coerceIn(0, 2)]
+        // The row never takes more than about half the height, so the info card always fits.
+        val share = if (vm.prefs.heroCard) 0.52f else 0.9f
+        val maxTile = (maxHeight * share) - 30.dp - (if (labels) 18.dp else 0.dp)
+        val tileHeight = if (wanted < maxTile) wanted else maxTile
+        val tileWidth = tileHeight * aspect
+        Column(Modifier.fillMaxSize()) {
+            LazyRow(
+                state = state,
+                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().height(tileHeight + 30.dp + if (labels) 18.dp else 0.dp),
+            ) {
+                listItemsIndexed(entry.games, key = { _, g -> g.path }) { i, g ->
+                    val sel by remember(i) { derivedStateOf { vm.gridIndex == i } }
+                    GameTile(
+                        vm, g, selected = sel, focused = focused,
+                        modifier = Modifier.width(tileWidth), aspect = aspect, grow = 1.1f,
+                        onClick = { vm.tapGame(i) }, onLongClick = { vm.longPressGame(i) },
+                    )
+                }
             }
-        }
-        if (vm.prefs.heroCard) {
-            vm.selectedGame?.let { HeroCard(vm, it, Modifier.weight(1f).fillMaxWidth().padding(start = 22.dp, end = 22.dp, bottom = 8.dp)) }
+            if (vm.prefs.heroCard) {
+                vm.selectedGame?.let {
+                    HeroCard(vm, it, Modifier.weight(1f).fillMaxWidth().padding(start = 22.dp, end = 22.dp, bottom = 6.dp))
+                }
+            }
         }
     }
 }
@@ -466,8 +492,9 @@ private fun GameGrid(vm: LibraryViewModel, entry: RailEntry) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             itemsIndexed(entry.games, key = { _, g -> g.path }) { i, g ->
+                val sel by remember(i) { derivedStateOf { vm.gridIndex == i } }
                 GameTile(
-                    vm, g, selected = i == vm.gridIndex, focused = focused, aspect = aspect,
+                    vm, g, selected = sel, focused = focused, aspect = aspect,
                     onClick = { vm.tapGame(i) }, onLongClick = { vm.longPressGame(i) },
                 )
             }
@@ -525,7 +552,7 @@ private fun Carousel(vm: LibraryViewModel, entry: RailEntry, coverFlow: Boolean)
             modifier = Modifier.fillMaxSize(),
         ) {
             listItemsIndexed(entry.games, key = { _, g -> g.path }) { i, g ->
-                val offset = (i - vm.gridIndex).coerceIn(-1, 1)
+                val offset by remember(i) { derivedStateOf { (i - vm.gridIndex).coerceIn(-1, 1) } }
                 val rot by animateFloatAsState(if (coverFlow) -offset * 52f else 0f, motion.spec(), label = "rot")
                 Box(
                     Modifier
@@ -536,7 +563,7 @@ private fun Carousel(vm: LibraryViewModel, entry: RailEntry, coverFlow: Boolean)
                         },
                 ) {
                     GameTile(
-                        vm, g, selected = i == vm.gridIndex, focused = focused, aspect = aspect,
+                        vm, g, selected = offset == 0, focused = focused, aspect = aspect,
                         grow = 1.1f, shrink = if (coverFlow) 0.82f else 0.9f,
                         onClick = { vm.tapGame(i) }, onLongClick = { vm.longPressGame(i) },
                     )
@@ -617,18 +644,16 @@ private fun HeroCard(vm: LibraryViewModel, game: Game, modifier: Modifier, compa
         label = "hero",
         modifier = modifier,
     ) { g ->
-        Row(Modifier.fillMaxSize().clip(pal.cardCorner).background(pal.surface()).padding(16.dp)) {
-            Column(Modifier.weight(1f)) {
+        Row(Modifier.fillMaxSize().clip(pal.cardCorner).background(pal.surface()).padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Column(Modifier.weight(1f).fillMaxHeight()) {
                 Text(
-                    g.title, color = pal.accent, fontSize = if (compact) 18.sp else 22.sp, fontWeight = FontWeight.ExtraBold,
+                    g.title, color = pal.accent, fontSize = if (compact) 17.sp else 20.sp, fontWeight = FontWeight.ExtraBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(2.dp))
                 Text(
                     subtitle(vm, g, withCount = false),
-                    color = pal.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = pal.text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(6.dp))
                 val rating = g.meta.rating
                 if (rating > 0f || g.meta.players.isNotEmpty()) {
                     val stars = (rating * 5).toInt().coerceIn(0, 5)
@@ -637,17 +662,20 @@ private fun HeroCard(vm: LibraryViewModel, game: Game, modifier: Modifier, compa
                             if (rating > 0f) append("★".repeat(stars) + "☆".repeat(5 - stars))
                             if (g.meta.players.isNotEmpty()) append("   ${g.meta.players} player(s)")
                         },
-                        color = pal.dim, fontSize = 12.sp,
+                        color = pal.dim, fontSize = 11.sp, maxLines = 1,
                     )
-                    Spacer(Modifier.height(4.dp))
                 }
+                Spacer(Modifier.height(4.dp))
                 Text(
                     g.meta.desc.ifEmpty {
-                        if (g.isApp) "Android app · ${g.appPackage}"
-                        else "No description yet. #1skids frontend reads descriptions from ES-DE gamelists and Pegasus metadata files."
+                        when {
+                            g.isApp -> "Android app · ${g.appPackage}"
+                            g.isSteam -> "Steam game"
+                            else -> "No description yet. #1skids frontend reads descriptions from ES-DE gamelists and Pegasus metadata files."
+                        }
                     },
-                    color = pal.text.copy(alpha = 0.88f), fontSize = 13.sp, lineHeight = 18.sp,
-                    overflow = TextOverflow.Ellipsis, maxLines = if (compact) 4 else 7,
+                    color = pal.text.copy(alpha = 0.85f), fontSize = 12.sp, lineHeight = 16.sp,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                 )
             }
             val video = g.meta.video
@@ -722,15 +750,9 @@ private fun GameTile(
         else -> pal.corner
     }
     val thickness = prefs.highlight.coerceIn(1, 5).dp
-    val breathing = lit && motion.breathing
-    val transition = rememberInfiniteTransition(label = "breath")
-    val pulse by transition.animateFloat(
-        initialValue = 0.55f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse), label = "pulse",
-    )
-    val breath = if (breathing) pulse else 1f
     val model = vm.artModel(game)
     var loaded by remember(model) { mutableStateOf(false) }
+    val outline = lit && (prefs.cursor == "outline" || prefs.cursor == "glow")
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier
@@ -742,19 +764,12 @@ private fun GameTile(
                 }
                 .then(
                     if (lit && prefs.cursor == "glow" && !prefs.lowPower)
-                        Modifier.shadow(18.dp, shape, ambientColor = pal.accent, spotColor = pal.accent)
+                        Modifier.shadow(16.dp, shape, ambientColor = pal.accent, spotColor = pal.accent)
+                    else if (!prefs.lowPower) Modifier.shadow(4.dp, shape)
                     else Modifier
                 )
                 .clip(shape)
                 .background(pal.tile)
-                .then(
-                    when {
-                        lit && (prefs.cursor == "outline" || prefs.cursor == "glow") ->
-                            Modifier.border(thickness, pal.accent.copy(alpha = breath), shape)
-                        selected && !focused -> Modifier.border(1.dp, pal.dim, shape)
-                        else -> Modifier
-                    }
-                )
                 .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -778,10 +793,12 @@ private fun GameTile(
                 )
             }
             Box(Modifier.align(Alignment.TopEnd).padding(5.dp)) { Badges(vm, game, small = false) }
+            if (outline) CursorOutline(shape, thickness, breathing = motion.breathing)
+            else if (selected && !focused) Box(Modifier.matchParentSize().border(1.dp, pal.dim, shape))
         }
         if (lit && prefs.cursor == "underline") {
             Spacer(Modifier.height(5.dp))
-            Box(Modifier.fillMaxWidth(0.6f).height(thickness + 1.dp).clip(RoundedCornerShape(50)).background(pal.accent.copy(alpha = breath)))
+            Box(Modifier.fillMaxWidth(0.6f).height(thickness + 1.dp).clip(RoundedCornerShape(50)).background(pal.accent))
         }
         val showLabel = prefs.labels == "all" || (prefs.labels == "selected" && selected)
         if (showLabel) {
@@ -794,26 +811,49 @@ private fun GameTile(
     }
 }
 
-/** Small markers: favorite, completed, not working, all achievements. */
+/**
+ * The selection outline. Only the selected tile has one, and the breathing glow is read while
+ * drawing, so it never makes the tile (or the grid) recompose.
+ */
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.CursorOutline(shape: Shape, thickness: androidx.compose.ui.unit.Dp, breathing: Boolean) {
+    val pal = LocalPalette.current
+    val alpha = if (breathing) {
+        rememberInfiniteTransition(label = "breath").animateFloat(
+            initialValue = 0.5f, targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Reverse), label = "pulse",
+        )
+    } else null
+    Box(
+        Modifier.matchParentSize().drawWithContent {
+            val a = alpha?.value ?: 1f
+            val outlineShape = shape.createOutline(size, layoutDirection, this)
+            val w = thickness.toPx()
+            drawOutline(outlineShape, pal.accent.copy(alpha = a), style = Stroke(width = w * 2))
+        }
+    )
+}
+
+/** Small markers: favorite, completed, not working, every achievement earned. */
 @Composable
 private fun Badges(vm: LibraryViewModel, game: Game, small: Boolean) {
     val pal = LocalPalette.current
-    val marks = buildList {
-        if (game.path in vm.favorites) add("★")
-        if (game.path in vm.completed) add("✓")
-        if (game.path in vm.broken) add("!")
-        vm.raProgress(game)?.takeIf { it.possible > 0 && it.achieved == it.possible }?.let { add("🏆") }
+    val icons = buildList {
+        if (game.path in vm.favorites) add(Icons.Filled.Star)
+        if (game.path in vm.completed) add(Icons.Filled.CheckCircle)
+        if (game.path in vm.broken) add(Icons.Filled.Warning)
+        vm.raProgress(game)?.takeIf { it.possible > 0 && it.achieved == it.possible }?.let { add(Icons.Filled.ThumbUp) }
     }
-    if (marks.isEmpty()) return
-    Text(
-        marks.joinToString(" "),
-        color = pal.accent,
-        fontSize = if (small) 11.sp else 12.sp,
-        modifier = if (small) Modifier.padding(start = 6.dp) else Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xCC000000))
-            .padding(horizontal = 5.dp, vertical = 1.dp),
-    )
+    if (icons.isEmpty()) return
+    Row(
+        (if (small) Modifier.padding(start = 6.dp) else Modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0xB3000000))
+            .padding(horizontal = 4.dp, vertical = 2.dp)),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        icons.forEach { Icon(it, null, tint = pal.accent, modifier = Modifier.size(if (small) 12.dp else 13.dp)) }
+    }
 }
 
 /** Shown when a game has no art. */
@@ -853,27 +893,36 @@ private fun CenterNote(title: String, body: String?) {
 private fun HintBar(vm: LibraryViewModel) {
     val confirm = if (vm.prefs.swapAB) "B" else "A"
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Hint(confirm, "Play")
         Hint("X", "Favorite")
         Hint("Y", "Options")
         Hint("L3", "Search")
-        Hint("SELECT", "Quick")
         Spacer(Modifier.weight(1f))
+        Hint("SELECT", "Quick")
         Hint("START", "Menu")
     }
 }
 
+/** A controller button: round for A/B/X/Y, a pill for the rest. */
 @Composable
 fun ButtonChip(label: String) {
     val pal = LocalPalette.current
-    Text(
-        label, color = pal.bg, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(pal.dim).padding(horizontal = 5.dp, vertical = 1.dp),
-    )
+    val round = label.length == 1
+    Box(
+        Modifier
+            .then(if (round) Modifier.size(17.dp) else Modifier.height(17.dp))
+            .clip(if (round) CircleShape else RoundedCornerShape(50))
+            .background(pal.text.copy(alpha = 0.14f))
+            .border(1.dp, pal.text.copy(alpha = 0.35f), if (round) CircleShape else RoundedCornerShape(50))
+            .padding(horizontal = if (round) 0.dp else 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = pal.text, fontSize = if (round) 10.sp else 8.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
 }
 
 @Composable
@@ -882,6 +931,6 @@ private fun Hint(button: String, label: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         ButtonChip(button)
         Spacer(Modifier.width(5.dp))
-        Text(label, color = pal.dim, fontSize = 11.sp)
+        Text(label, color = pal.dim, fontSize = 11.sp, maxLines = 1)
     }
 }

@@ -612,6 +612,7 @@ private fun LibraryViewModel.lookRows(): List<SettingRow> = buildList {
     add(choice("Accent color", LibraryViewModel.Accents.indices.associateWith { LibraryViewModel.Accents[it].first }, p.accent.coerceIn(0, LibraryViewModel.Accents.lastIndex)) { x, v -> x.copy(accent = v) })
     add(toggle("Accent color from game art", p.accentFromArt) { x, v -> x.copy(accentFromArt = v) })
     add(choice("Panels", mapOf("glass" to "Glass (see-through)", "solid" to "Solid"), p.surface) { x, v -> x.copy(surface = v) })
+    add(choice("Screen size", mapOf(0 to "Compact (fits more)", 1 to "Normal", 2 to "Big"), p.uiScale) { x, v -> x.copy(uiScale = v) })
     add(choice("Text size", mapOf(0 to "Small", 1 to "Normal", 2 to "Large"), p.fontScale) { x, v -> x.copy(fontScale = v) })
 
     add(SettingRow("Cursor and icons", header = true))
@@ -867,12 +868,19 @@ private fun LibraryViewModel.systemRows(): List<SettingRow> = buildList {
     add(SettingRow("System service", if (pserver) "Available" else "Not found on this device"))
     add(choice("Thumbstick lights", LedNames, p.ledMode) { x, v -> x.copy(ledMode = v) })
     if (p.ledMode == "custom") {
-        add(choice("Light color", LedColors.associate { it.second to it.first }, LedColors.firstOrNull { it.second == p.ledColor }?.second ?: LedColors.first().second) { x, v -> x.copy(ledColor = v) })
+        val names = LedColors.associate { it.second to it.first }
+        add(choice("Left stick color", names, LedColors.firstOrNull { it.second == p.ledColor }?.second ?: LedColors.first().second) { x, v -> x.copy(ledColor = v) })
+        val rightNames = linkedMapOf(0 to "Same as left") + names
+        add(choice("Right stick color", rightNames, if (p.ledColorRight == 0) 0 else LedColors.firstOrNull { it.second == p.ledColorRight }?.second ?: 0) { x, v -> x.copy(ledColorRight = v) })
+    }
+    if (p.ledMode != "system" && p.ledMode != "off") {
+        add(level("Light brightness", p.ledBrightness / 10, 1, 10) { x, v -> x.copy(ledBrightness = v * 10) })
     }
     add(toggle("Flash the lights when a game starts", p.ledFlashOnLaunch) { x, v -> x.copy(ledFlashOnLaunch = v) })
-    add(SettingRow("Light diagnostics", ledInfo.ifEmpty { "Press A to read" }) {
+    add(SettingRow("Test the lights", "Red, green, blue, white") { testLeds() })
+    add(SettingRow("Light status", ledInfo.ifEmpty { "Press A to read" }) {
         viewModelScope.launch {
-            ledInfo = withContext(Dispatchers.IO) { StickLights.state(ctx) + " · " + StickLights.diagnostics() }
+            ledInfo = withContext(Dispatchers.IO) { StickLights.diagnostics(ctx) }
             log("Stick lights: $ledInfo")
         }
     })
@@ -975,9 +983,10 @@ private fun LibraryViewModel.restart() {
 }
 
 val LedNames = linkedMapOf(
-    "system" to "Leave as set in Android", "off" to "Off", "accent" to "Match accent color",
-    "game" to "Match the selected game's art", "platform" to "A color per system",
-    "battery" to "Battery level", "custom" to "Pick a color",
+    "system" to "Don't control (Android decides)", "off" to "Off", "custom" to "Pick colors",
+    "accent" to "Match accent color", "game" to "Match the selected game's art",
+    "platform" to "A color per system", "battery" to "Battery level",
+    "rainbow" to "Rainbow (while browsing)", "breathing" to "Breathing (while browsing)",
 )
 
 val LedColors = listOf(
