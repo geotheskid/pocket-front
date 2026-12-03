@@ -282,22 +282,6 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- startup ----------------
 
-    init {
-        val cached = store.loadLibraryCache()
-        if (cached.isNotEmpty()) library = applyTitles(cached)
-        pserver = PServer.available()
-        Sounds.configure(ctx, prefs.soundPack, prefs.soundVolume, prefs.roots)
-        viewModelScope.launch { NotificationService.items.collect { notifications = it } }
-        if (prefs.raUser.isNotBlank() && prefs.raKey.isNotBlank()) loadRa(quiet = true)
-        if (needsSetup()) {
-            screen = Screen.Setup
-            setupStep = firstOpenStep()
-            if (setupStep >= permSteps.size) beginFolderStep()
-        } else {
-            startup()
-        }
-    }
-
     private fun needsSetup(): Boolean =
         !hasStorage || !store.permissionsDone || !store.setupDone || prefs.roots.isEmpty()
 
@@ -351,6 +335,22 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             open = { SystemControls.open(it, android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS) },
         ),
     )
+    }
+
+    init {
+        val cached = store.loadLibraryCache()
+        if (cached.isNotEmpty()) library = applyTitles(cached)
+        pserver = PServer.available()
+        Sounds.configure(ctx, prefs.soundPack, prefs.soundVolume, prefs.roots)
+        viewModelScope.launch { NotificationService.items.collect { notifications = it } }
+        if (prefs.raUser.isNotBlank() && prefs.raKey.isNotBlank()) loadRa(quiet = true)
+        if (needsSetup()) {
+            screen = Screen.Setup
+            setupStep = firstOpenStep()
+            if (setupStep >= permSteps.size) beginFolderStep()
+        } else {
+            startup()
+        }
     }
 
     /** The first permission that's still missing (and wasn't skipped), or permSteps.size when all are done. */
